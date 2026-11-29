@@ -13,13 +13,14 @@ sys.path[:0] = [str(ROOT), str(ROOT.parent/'data-pipeline')]
 import test_domestic_sources as fixtures
 from corpus import canonical, digest, atomic_json
 from corpus_manager import CorpusManager
-from evidence import build_context
+from evidence import REPEAT_REVIEW_BASIS_VERSION, build_context
 from evidence_fit import CASH_OBSERVATION_POLICY_ID, MIN_CONDITIONS, policy_digest, validate_policy, assessment_response
 from evidence_lookup import EvidenceRepository
 from retrieval import Index
 from reports import generate_report, default_plan, render_report, validate_plan
 from report_verification import verify_report
 from agent_tools import AgentTools
+from report_judge import judge_verified_report
 from rag_server import handler_for
 from make_demo import generate
 
@@ -79,6 +80,52 @@ class EvidenceFitTest(unittest.TestCase):
         old_context=build_context(self.old,self.graph())
         self.assertEqual(old_context['contextVersion'],'evidence-kr-v2')
         self.assertEqual(assessment_response(old_context)['status'],'not_configured')
+
+    def test_repeat_review_links_both_checks_and_keeps_legacy_report(self):
+        graph = self.graph()
+        target = graph['edges'][0]
+        ids = ['TX-910000001', 'TX-910000002', 'TX-910000003', 'TX-910000004']
+        times = ['2023-04-01T12:00:00', '2023-04-05T10:00:00',
+                 '2023-04-06T10:00:00', '2023-04-08T12:00:00']
+        graph.update(targetTxId=ids[-1], windowStart=times[0], asOf=times[-1],
+                     nodes=[{'accountKey': target[key]} for key in ('fromAccountKey', 'toAccountKey')],
+                     edges=[{**target, 'txId': tx_id, 'timestamp': stamp, 'paymentFormat': 'Cash Deposit'}
+                            for tx_id, stamp in zip(ids, times, strict=True)])
+        graph['meta']['repeatCashDeposit'] = {'policyId': 'repeat-cash-deposit-v1', 'windowDays': 7,
+                                             'transactionCount': 4, 'evidenceTxIds': ids}
+        index = self.activate_cash_observation_policy()
+        tools = AgentTools(index)
+        context = build_context(index, graph)
+        report = generate_report(context)
+        facts = {row['factId']: row['value'] for row in context['reportFacts']}
+        self.assertEqual(context['contextVersion'], REPEAT_REVIEW_BASIS_VERSION)
+        self.assertEqual((facts['rule.findingCount'], facts['documentCheck.findingCount']), (0, 0))
+        self.assertEqual(facts['documentCheck.status'], context['evidenceFitness']['status'])
+        self.assertEqual(facts['documentCheck.searchStatus'], context['evidenceFitness']['queryCheck']['searchStatus'])
+        self.assertTrue(verify_report(tools.repository, graph, None, report)['valid'])
+
+        def check_judge_input(payload):
+            by_item = {row['itemId']: row for row in payload['items']}
+            self.assertEqual(by_item['claim:no_rule_finding']['factIds'], ['rule.findingCount'])
+            self.assertEqual(by_item['claim:evidence_fitness']['factIds'],
+                             ['documentCheck.searchStatus', 'documentCheck.findingCount', 'documentCheck.status'])
+            self.assertEqual({row['factId']: row['value'] for row in payload['facts']}, facts)
+            return {'status': 'held', 'reasonCode': 'judge_not_configured', 'items': []}
+
+        judged = judge_verified_report(tools.repository, graph, None, report, judge=check_judge_input)
+        self.assertEqual(judged['judge']['decisionStatus'], 'not_judged')
+        changed = copy.deepcopy(report)
+        next(fact for fact in changed['draft']['facts'] if fact['factId'] == 'documentCheck.findingCount')['value'] = 1
+        verification = verify_report(tools.repository, graph, None, self.rehash(changed))
+        self.assertFalse(verification['checks']['counts']['valid'])
+        self.assertFalse(verification['valid'])
+
+        old = build_context(index, graph, repeat_review_basis=False)
+        self.assertNotIn('rule.findingCount', {row['factId'] for row in old['reportFacts']})
+        self.assertTrue(verify_report(tools.repository, graph, None, generate_report(old))['valid'])
+        prior_fact = tools.call('resolve_report_fact', {'graph': graph, 'factId': 'signal.repeatCashDeposit.transactionCount',
+                                'corpusSha256': old['corpusSha256'], 'contextId': old['contextId']})
+        self.assertEqual((prior_fact['contextId'], prior_fact['fact']['value']), (old['contextId'], 4))
 
     def test_reapplying_policy_is_idempotent(self):
         before=self.path.read_bytes()

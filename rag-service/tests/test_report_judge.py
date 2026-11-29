@@ -91,6 +91,11 @@ class ReportJudgeTest(unittest.TestCase):
             payload = json.loads(json.loads(request.data)['input'][1]['content'])
             fact = next(row for row in payload['facts'] if row['factId'] == 'signal.repeatCashDeposit.transactionCount')
             self.assertEqual((fact['value'], fact['evidenceTxIds']), (4, ids))
+            count = next(row for row in payload['facts'] if row['factId'] == 'rule.findingCount')
+            self.assertEqual((count['value'], count['evidenceTxIds']), (0, []))
+            no_rule_claim = next(row for row in payload['items'] if row['itemId'] == 'claim:no_rule_finding')
+            self.assertEqual(no_rule_claim['factIds'], ['rule.findingCount'])
+            self.assertIn('기본 룰 탐지는 0건', no_rule_claim['text'])
             self.assertIn('같은 방향의 현금 입금 근거 4건', payload['draft'])
             return provider_reply(model_response(payload))
 

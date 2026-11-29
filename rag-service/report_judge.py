@@ -11,9 +11,8 @@ from agent_judge import (openai_judge, build_judge_input, decide, InvalidJudgeRe
                          judge_configuration, STRATEGY, SINGLE_VERSION, RUBRIC_VERSION,
                          EVIDENCE_ID_SCHEMA, PUBLIC_API_ERROR_CODES)
 from corpus import canonical, digest
-from evidence import build_context
 from evidence_lookup import EvidenceError, resolve_fact
-from report_verification import verify_report
+from report_verification import context_for_report, verify_report
 
 FAILURES = {
     "judge_not_configured": "configuration",
@@ -99,7 +98,7 @@ def judge_verified_report(repository, graph, rule_result, report, judge=None):
     verification = verify_report(repository, graph, rule_result, report)
     if verification["valid"] is not True:
         raise EvidenceError(409, "report_not_verified", "Facts, citations and rendering must pass before Judge")
-    context = build_context(repository.index_for(report["corpusSha256"]), graph, rule_result)
+    context = context_for_report(repository, graph, rule_result, report)
     identity = {
         "snapshotId": "AGENT-" + digest(canonical({"graph": graph, "ruleResult": rule_result}))[:24],
         "graphSha256": digest(canonical(graph)), "ruleResultSha256": digest(canonical(rule_result)),

@@ -1,5 +1,5 @@
 """Allowlisted adapters for the agent owner; HTTP routing remains optional."""
-from evidence import build_context, validate_draft
+from evidence import build_context, context_for_fact, validate_draft
 from reports import generate_report
 from evidence_lookup import EvidenceRepository, resolve_fact
 from report_verification import verify_report
@@ -47,13 +47,15 @@ class AgentTools:
                 raise ValueError("Unknown evidence tool argument")
             selected = (self.repository.index_for(arguments.get("corpusSha256")) if name == "resolve_report_fact"
                         else self.repository.index_for_generation(arguments.get("corpusSha256")))
-            context = build_context(selected, arguments["graph"], arguments.get("ruleResult"), arguments.get("query"))
+            context_args = (selected, arguments["graph"], arguments.get("ruleResult"), arguments.get("query"))
+            if name == "resolve_report_fact":
+                expected = arguments.get("contextId")
+                return resolve_fact(context_for_fact(*context_args, expected), arguments["factId"], expected)
+            context = build_context(*context_args)
             if name == "assess_evidence_fit":
                 return assessment_response(context)
             if name == "generate_review_report":
                 return generate_report(context, arguments.get("mode", "template"))
-            if name == "resolve_report_fact":
-                return resolve_fact(context, arguments["factId"], arguments.get("contextId"))
             if name == "prepare_review_report":
                 report = generate_report(context, arguments.get("mode", "template"))
                 return {"context": context, "report": report, "verification": verify_report(self.repository,

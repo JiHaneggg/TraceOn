@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, unquote
 
 from corpus import DEFAULT_INDEX
-from evidence import build_context, validate_draft
+from evidence import build_context, context_for_fact, validate_draft
 from retrieval import Index
 from reports import generate_report, ReportUnavailable
 from evidence_lookup import EvidenceRepository, EvidenceError, resolve_fact
@@ -138,7 +138,11 @@ def handler_for(index, raw_root=None, archive_dir=None, *, judge=None, judge_hos
                         raise ValueError("Unknown context field")
                     selected = (repository.index_for(body.get("corpusSha256")) if self.path == "/v1/rag/facts/resolve"
                                 else repository.index_for_generation(body.get("corpusSha256")))
-                    result = build_context(selected, body["graph"], body.get("ruleResult"), body.get("query"))
+                    context_args = (selected, body["graph"], body.get("ruleResult"), body.get("query"))
+                    if self.path == "/v1/rag/facts/resolve":
+                        result = context_for_fact(*context_args, body.get("contextId"))
+                    else:
+                        result = build_context(*context_args)
                     if self.path.endswith("validate"):
                         result = validate_draft(result, body["draft"])
                     elif self.path.endswith("report"):

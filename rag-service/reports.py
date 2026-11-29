@@ -63,10 +63,24 @@ def observation_catalog(context):
             "factIds": [prefix + ".transactionCount", prefix + ".firstTimestamp", prefix + ".lastTimestamp"],
         })
     if not context["findings"]:
-        rows.append({"observationId": "no_rule_finding", "text": "현재 조회 범위와 룰 설정에서는 해당 룰의 탐지 조건을 충족하지 않았습니다. 정상 거래의 확정 판정은 아닙니다.", "factIds": ["rule.score"]})
+        if "rule.findingCount" in facts:
+            rows.append({"observationId": "no_rule_finding",
+                         "text": f"현재 그래프와 설정으로 다시 계산한 기본 룰 탐지는 {facts['rule.findingCount']}건입니다. 정상 거래 여부는 사람이 검토합니다.",
+                         "factIds": ["rule.findingCount"]})
+        else:
+            rows.append({"observationId": "no_rule_finding", "text": "현재 조회 범위와 룰 설정에서는 해당 룰의 탐지 조건을 충족하지 않았습니다. 정상 거래의 확정 판정은 아닙니다.", "factIds": ["rule.score"]})
     if context.get("evidenceFitness"):
-        rows.append({"observationId": "evidence_fitness", "text": "문서 근거 적합성: " + context["evidenceFitness"]["label"] +
-                     ". 원문 연결과 관찰 가능한 조건의 점검이며 범죄·보고 의무의 확정 판단이 아닙니다.", "factIds": []})
+        if "documentCheck.status" in facts:
+            rows.append({
+                "observationId": "evidence_fitness",
+                "text": f"문서 검색 상태는 {facts['documentCheck.searchStatus']}이며, "
+                        f"룰별 문서 연결 점검 대상은 {facts['documentCheck.findingCount']}건입니다. "
+                        f"점검 상태는 {facts['documentCheck.status']}입니다. 법령 적용과 보고 여부는 사람이 검토합니다.",
+                "factIds": ["documentCheck.searchStatus", "documentCheck.findingCount", "documentCheck.status"],
+            })
+        else:
+            rows.append({"observationId": "evidence_fitness", "text": "문서 근거 적합성: " + context["evidenceFitness"]["label"] +
+                         ". 원문 연결과 관찰 가능한 조건의 점검이며 범죄·보고 의무의 확정 판단이 아닙니다.", "factIds": []})
     return rows
 
 

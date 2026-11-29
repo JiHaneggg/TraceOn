@@ -11,6 +11,10 @@ export function verificationState(result){
 export function factLabel(id){
   const fields={amountPaid:'송금액',amountReceived:'수취 금액',paymentCurrency:'송금 통화',receivingCurrency:'수취 통화',timestamp:'거래 시각',fromAccountKey:'보내는 계좌',toAccountKey:'받는 계좌',paymentFormat:'거래 방식',transactionCount:'근거 거래 수',accountCount:'연결 계좌 수',counterpartyCount:'상대 계좌 수',hops:'경로 단계',firstTimestamp:'첫 근거 시각',lastTimestamp:'마지막 근거 시각',elapsedSeconds:'경과 시간(초)'};
   if(id==='rule.score')return '룰 점수';
+  if(id==='rule.findingCount')return '기본 룰 탐지 건수';
+  if(id==='documentCheck.findingCount')return '문서 연결 점검 대상 건수';
+  if(id==='documentCheck.searchStatus')return '문서 검색 상태';
+  if(id==='documentCheck.status')return '문서 점검 상태';
   const currency=id.match(/\.(grossPaidTotalsByCurrency|grossReceivedTotalsByCurrency)\.(.+)$/);
   if(currency)return (currency[1]==='grossPaidTotalsByCurrency'?'누적 송금액':'누적 수취액')+' · '+currency[2];
   return fields[id.split('.').at(-1)]||id;
@@ -26,7 +30,8 @@ export function factValue(context,fact){
 }
 export function focusedFacts(result,all=false){
   const prefix=result.focus.findingIndex===null?(result.context.repeatCashDeposit?'signal.repeatCashDeposit.':null):`finding.${result.focus.findingIndex}.`;
-  return result.context.reportFacts.filter(fact=>all||fact.factId.startsWith('target.')||fact.factId==='rule.score'||prefix&&fact.factId.startsWith(prefix));
+  return result.context.reportFacts.filter(({factId})=>all||factId.startsWith('target.')||factId==='rule.score'||
+    factId==='rule.findingCount'||factId.startsWith('documentCheck.')||prefix&&factId.startsWith(prefix));
 }
 export function groupedCitations(result){
   const selected=result.context.evidenceFitness?.findings?.find(row=>row.findingId===`finding.${result.focus.findingIndex}`);

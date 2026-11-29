@@ -154,7 +154,9 @@ export class ReviewPanel{
   renderFacts(){
     if(!this.result)return;const body=$('review-facts-body');body.replaceChildren();
     for(const fact of focusedFacts(this.result,$('review-all-facts').checked)){
-      const row=el('tr'),label=el('td'),value=el('td','review-fact-value'),action=el('td');label.append(el('strong','',factLabel(fact.factId)),el('small','',fact.factId));value.textContent=factValue(this.result.context,fact);action.append(button(`거래 근거 ${fact.evidenceTxIds.length}건`,()=>this.openFact(fact.factId)));row.append(label,value,action);body.append(row);
+      const row=el('tr'),label=el('td'),value=el('td','review-fact-value'),action=el('td');label.append(el('strong','',factLabel(fact.factId)),el('small','',fact.factId));value.textContent=factValue(this.result.context,fact);
+      const aggregate=fact.factId==='rule.findingCount'||fact.factId.startsWith('documentCheck.');
+      action.append(button(aggregate?'점검 결과 보기':`거래 근거 ${fact.evidenceTxIds.length}건`,()=>this.openFact(fact.factId)));row.append(label,value,action);body.append(row);
     }
   }
   renderChecks(){

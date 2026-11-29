@@ -7,6 +7,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from corpus import canonical, digest
+from evidence import REPEAT_REVIEW_BASIS_VERSION
 
 
 STRATEGY = "single_judge"
@@ -83,8 +84,12 @@ def build_judge_input(identity, context, evidence, report):
                 "highlight": resolved["section"]["highlight"],
             })
 
-    items = [review_item("claim:" + row["observationId"], "claim_support", row["text"])
-             for row in report["observations"]]
+    items = []
+    for row in report["observations"]:
+        item = review_item("claim:" + row["observationId"], "claim_support", row["text"])
+        if context.get("contextVersion") == REPEAT_REVIEW_BASIS_VERSION:
+            item["factIds"] = row["factIds"]
+        items.append(item)
     items.extend([
         review_item("document_support", "document_support", "초안의 문서 사용 및 다른 해석을 검토한다."),
         review_item("normal_trade_consideration", "normal_trade_consideration", "초안의 추가 검토와 결론을 검토한다."),

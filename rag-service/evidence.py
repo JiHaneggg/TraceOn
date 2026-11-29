@@ -24,6 +24,7 @@ EDGE_FIELDS = {"txId", "timestamp", "fromAccountKey", "toAccountKey", "amountPai
                "paymentCurrency", "amountReceived", "receivingCurrency", "paymentFormat"}
 GENERAL_QUERY = "의심거래보고 합당한 근거 보고 방법 절차"
 CDD_QUERY = "고객확인 실제 소유자 거래 목적 자금의 원천"
+REPEAT_REVIEW_BASIS_VERSION = "evidence-repeat-v5"
 
 
 def validate_graph(graph):
@@ -95,7 +96,7 @@ def repeat_deposit_evidence(graph, target, edges):
     return signal
 
 
-def build_context(index, graph, rule_result=None, query=None):
+def build_context(index, graph, rule_result=None, query=None, *, repeat_review_basis=True):
     validate_graph(graph)
     if rule_result is not None and not isinstance(rule_result, dict):
         raise ValueError("ruleResult must be an object")
@@ -209,6 +210,15 @@ def build_context(index, graph, rule_result=None, query=None):
                                        "scopeAssessment":searches[0]["scopeAssessment"],
                                        "abstentionReason":searches[0]["abstentionReason"] or ("검색 조건을 통과한 관련 근거를 찾지 못했습니다." if searches[0]["status"]=="no_evidence" else None),
                                        "notice":"보조 검색·거래 사실은 참고용이며 보류된 원질문의 답을 대신하지 않습니다."}
+    if repeat_deposit and repeat_review_basis:
+        context["contextVersion"] = REPEAT_REVIEW_BASIS_VERSION
+        # These facts describe the pinned computation. No individual transfer or
+        # regulatory quotation proves a graph-wide count or a search outcome.
+        add_fact("rule.findingCount", len(checked["findings"]), [])
+        if fitness is not None:
+            add_fact("documentCheck.status", fitness["status"], [])
+            add_fact("documentCheck.searchStatus", fitness["queryCheck"]["searchStatus"], [])
+            add_fact("documentCheck.findingCount", len(fitness["findings"]), [])
     for row in context["citations"]:
         row["lookup"] = {"method": "GET", "path": citation_path(row["chunkId"], index.corpus_hash)}
     context["contextId"] = "CTX-" + digest(canonical(context))[:24]
@@ -219,12 +229,22 @@ def build_context(index, graph, rule_result=None, query=None):
     return context
 
 
+def context_for_fact(index, graph, rule_result, query, expected_context_id):
+    context = build_context(index, graph, rule_result, query)
+    if (context["contextVersion"] == REPEAT_REVIEW_BASIS_VERSION and expected_context_id is not None
+            and context["contextId"] != expected_context_id):
+        previous = build_context(index, graph, rule_result, query, repeat_review_basis=False)
+        if previous["contextId"] == expected_context_id:
+            return previous
+    return context
+
+
 def fact_category(fact_id):
     if fact_id.endswith(("amountPaid", "amountReceived")) or "TotalsByCurrency." in fact_id:
         return "amounts"
     if fact_id.endswith(("timestamp", "firstTimestamp", "lastTimestamp", "elapsedSeconds")):
         return "times"
-    if fact_id.endswith(("transactionCount", "accountCount", "counterpartyCount", "hops")):
+    if fact_id.endswith(("transactionCount", "accountCount", "counterpartyCount", "findingCount", "hops")):
         return "counts"
     return "otherFacts"
 

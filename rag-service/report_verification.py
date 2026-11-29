@@ -4,17 +4,22 @@ Checks do not authenticate the upstream ledger, verify provider billing or
 establish whether document passages legally/semantically prove a conclusion.
 """
 from corpus import canonical, digest
-from evidence import build_context, validate_draft
+from evidence import REPEAT_REVIEW_BASIS_VERSION, build_context, validate_draft
 from evidence_lookup import EvidenceError
 from reports import render_report, validate_plan
 from report_metrics import audit_report
 
 
-def verify_report(repository, graph, rule_result, report, query=None):
+def context_for_report(repository, graph, rule_result, report, query=None):
     if not isinstance(report, dict) or not isinstance(report.get("corpusSha256"), str):
         raise EvidenceError(400, "invalid_report", "Report must include corpusSha256 from the current report contract")
     index = repository.index_for(report["corpusSha256"])
-    context = build_context(index, graph, rule_result, query)
+    return build_context(index, graph, rule_result, query,
+                         repeat_review_basis=report.get("contextVersion") == REPEAT_REVIEW_BASIS_VERSION)
+
+
+def verify_report(repository, graph, rule_result, report, query=None):
+    context = context_for_report(repository, graph, rule_result, report, query)
     errors, checks = [], {}
     same_context = all(report.get(key) == context.get(key) for key in
                        ("contextId", "contextVersion", "corpusSha256", "graphSha256"))
@@ -30,7 +35,7 @@ def verify_report(repository, graph, rule_result, report, query=None):
         if not isinstance(citation, dict) or not isinstance(citation.get("chunkId"), str):
             continue
         try:
-            resolved = repository.citation(citation["chunkId"], index.corpus_hash)
+            resolved = repository.citation(citation["chunkId"], context["corpusSha256"])
             status = resolved["sourceVerification"]["status"]
             snapshots.append({"chunkId": citation["chunkId"], "status": status})
         except EvidenceError as error:
