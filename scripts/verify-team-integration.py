@@ -130,11 +130,11 @@ def prepare(call, payload):
     return review, inputs
 
 
-def live_evidence(call, review, rows):
-    facts = {"target.amountPaid": rows[TARGET]["amountPaid"], "target.timestamp": rows[TARGET]["timestamp"]}
+def live_evidence(call, review, rows, *, target=TARGET):
+    facts = {"target.amountPaid": rows[target]["amountPaid"], "target.timestamp": rows[target]["timestamp"]}
     for id_, value in facts.items():
         detail = call("/api/review/fact", body={"reviewId": review["reviewId"], "factId": id_})
-        require(detail["fact"]["value"] == value and detail["transactions"] == [rows[TARGET]],
+        require(detail["fact"]["value"] == value and detail["transactions"] == [rows[target]],
                 f"{id_} does not match the source transaction")
     citations = {}
     for row in review["report"]["citations"]:
@@ -194,7 +194,7 @@ def run(call, stage, expected, expanded_reference):
     return result, archive
 
 
-def check_archive(call, archive):
+def check_archive(call, archive, *, target=TARGET):
     saved, expanded, review, facts, citations, rows = archive
     params = {"historyId": saved["historyId"]}
     opened = call("/api/history/open", params=params)
@@ -207,7 +207,7 @@ def check_archive(call, archive):
             "Restored draft or context differs")
     for fact, value in facts.items():
         resolved = call("/api/history/fact", params={**params, "factId": fact})
-        require(resolved["fact"]["value"] == value and resolved["transactions"] == [rows[TARGET]],
+        require(resolved["fact"]["value"] == value and resolved["transactions"] == [rows[target]],
                 "Saved fact differs from the source transaction")
     for chunk, live in citations.items():
         resolved = call("/api/history/citation", params={**params, "chunkId": chunk})

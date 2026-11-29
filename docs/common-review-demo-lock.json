@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "runtimeBaseline": "cfc1db51fb6f5fb8c68da6ce8854ec7749752395",
+  "datasetName": "HI-Small-MVP",
+  "datasetSha256": "f66b2ae91ab68a45f3e0d8ba622e7c0277f30f672eb7141111727d0c0e1f9426",
+  "datasetTransactions": 1977,
+  "targetsSha256": "1ee67d0cdfe195804cc1540802c683aced8525161a31b1fbc542e84933d14bb9",
+  "cycle": {
+    "targetTxId": "TX-000619283",
+    "transactions": 1902,
+    "transactionsCsvSha256": "be9861911d5cda9c450511566c47df517d3e434cb3fd2ed327d6fe54460d379e",
+    "publicFieldsSha256": "d88ae9888527d71134502602d1f3c9ec41fe0ef65323c4829425993f81653f34",
+    "manifestSha256": "c3aca964f0a2af3fff96edc34120dd9a81e9ee6057c5b8d4df0532a20a565d1b",
+    "demoScoresSha256": "3257b8838122f2627ed8333b0291255901059ddb4d422de1bd277202f730e923",
+    "graphTransactions": [69, 72]
+  },
+  "repeatCash": {
+    "targetTxId": "TX-910000004",
+    "transactions": 75,
+    "fixtureSha256": "6333af1d3f2d2131a9869d842bf7977b357d028b293c67e530dc35c156f0efab",
+    "graphTransactions": [53, 56]
+  },
+  "rag": {
+    "activeCorpusSha256": "6e0e01fdfef6354eea48b60f5f1f91919a04c40a2c3ffc3e7867fc289d9e6a03",
+    "previousCorpusSha256": "b81778da0e40fe3d5ebca23c297a49a183084d1b645adfdefc55f5f7500a7997",
+    "activeDocuments": 10,
+    "activeChunks": 61
+  },
+  "lookup": { "hops": 2, "windowDays": 7 }
+}

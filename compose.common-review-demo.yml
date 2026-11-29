@@ -1,0 +1,15 @@
+services:
+  neo4j:
+    ports: !override
+      - "127.0.0.1:17475:7474"
+    environment:
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+  rag:
+    environment:
+      OPENAI_API_KEY: ""
+      OPENAI_MODEL: ""
+  backend:
+    volumes:
+      - ./artifacts/common-review-demo/dataset:/app/demo:ro

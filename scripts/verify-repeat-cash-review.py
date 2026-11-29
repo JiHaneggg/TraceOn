@@ -34,9 +34,7 @@ def write_json(path, value):
         output.write("\n")
 
 
-def prepare(folder):
-    folder.mkdir(parents=True, exist_ok=False)
-    cases = [POSITIVE, *NEGATIVES.values()]
+def fixture_rows():
     rows = []
 
     def transaction(case, number, stamp, *, reverse=False, payment=FORMAT):
@@ -46,7 +44,7 @@ def prepare(folder):
         rows.append({"txId": f"TX-{910000000 + case * 10000 + number:09}", "time": stamp,
                      "sender": sender, "recipient": recipient, "format": payment, "amount": f"{number + 100}.25"})
 
-    for case in range(len(cases)):
+    for case in range(1 + len(NEGATIVES)):
         transaction(case, 2, "2023-04-06T09:00:00")
         transaction(case, 3, "2023-04-07T10:00:00")
         transaction(case, 4, TARGET_TIME)
@@ -58,6 +56,13 @@ def prepare(folder):
     transaction(3, 1, TARGET_TIME)
     transaction(4, 1, "2023-04-01T11:59:59")
     transaction(5, 1, "2023-04-05T08:00:00", payment="Cash")
+    return rows
+
+
+def prepare(folder):
+    folder.mkdir(parents=True, exist_ok=False)
+    cases = [POSITIVE, *NEGATIVES.values()]
+    rows = fixture_rows()
     source_hash = hashlib.sha256(canonical(rows).encode()).hexdigest()
     accounts = sorted({row[key] for row in rows for key in ("sender", "recipient")})
     entries = "[" + ",".join("{" + ",".join(f"{key}:{json.dumps(value)}" for key, value in row.items()) + "}" for row in rows) + "]"
@@ -129,11 +134,11 @@ def verify_archives(api, result):
     return readable
 
 
-def verify(api, judge_mode):
+def verify_graph(api, targets):
     health = api.call("health")
     assert health["database"] == "connected"
     cases = api.call("cases")
-    assert [row["txId"] for row in cases["items"]] == [POSITIVE, *NEGATIVES.values()]
+    assert [row["txId"] for row in cases["items"]] == targets
     graph_payload = api.graph(POSITIVE)
     graph = graph_payload["graph"]
     assert graph["meta"]["truncated"] is True and graph["windowStart"] == WINDOW_START
@@ -148,7 +153,11 @@ def verify(api, judge_mode):
         assert "repeatCashDeposit" not in api.graph(key)["graph"]["meta"], key
     for days in (1, 3):
         assert "repeatCashDeposit" not in api.graph(POSITIVE, days)["graph"]["meta"]
+    return graph_payload
 
+
+def verify_review(api, judge_mode, graph_payload):
+    signal = graph_payload["graph"]["meta"]["repeatCashDeposit"]
     snapshot = graph_payload["reviewSnapshotId"]
     draft = api.call("review/prepare", body={"snapshotId": snapshot, "findingIndex": None})
     review_id = draft["reviewId"]
@@ -197,8 +206,11 @@ def verify(api, judge_mode):
     return result
 
 
-def verify_expansion(api):
-    before = api.graph(POSITIVE)
+def verify(api, judge_mode):
+    return verify_review(api, judge_mode, verify_graph(api, [POSITIVE, *NEGATIVES.values()]))
+
+
+def expand(api, before):
     snapshot = before["reviewSnapshotId"]
     old_review = api.call("review/prepare", body={"snapshotId": snapshot, "findingIndex": None})
     account = before["target"]["fromAccountKey"]
@@ -213,7 +225,14 @@ def verify_expansion(api):
     new_review = api.call("review/prepare", body={"snapshotId": after["reviewSnapshotId"], "findingIndex": None})
     assert new_review["verification"]["valid"] and new_review["focus"]["evidenceTxIds"] == EVIDENCE
     assert new_review["report"]["contextId"] != old_review["report"]["contextId"]
-    return {"targetTxId": POSITIVE, "initialTransactions": len(old["edges"]), "expandedTransactions": len(new["edges"]),
+    return after
+
+
+def verify_expansion(api):
+    before = api.graph(POSITIVE)
+    after = expand(api, before)
+    return {"targetTxId": POSITIVE, "initialTransactions": len(before["graph"]["edges"]),
+            "expandedTransactions": len(after["graph"]["edges"]),
             "evidenceTxIds": EVIDENCE, "oldReviewInvalidated": True, "newReviewVerified": True}
 
 
