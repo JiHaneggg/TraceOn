@@ -24,19 +24,22 @@ def sealed_sample(path):
     return sample, checksum
 
 
-def previous_targets(raw, cross, repeat):
+def previous_targets(raw, *samples):
     expected = {}
-    for entry in cross['cases'] + repeat['cases']:
-        key = entry.get('graph', entry)['targetTxId']
-        as_of = entry.get('graph', entry)['asOf']
-        if key in expected:
-            raise ValueError('Earlier samples overlap')
-        expected[key] = (as_of, str(entry['expectedLabel']))
+    for sample in samples:
+        if len(sample['cases']) != POSITIVES + NORMALS:
+            raise ValueError('Earlier sample size is unexpected')
+        for entry in sample['cases']:
+            key = entry.get('graph', entry)['targetTxId']
+            as_of = entry.get('graph', entry)['asOf']
+            if key in expected:
+                raise ValueError('Earlier samples overlap')
+            expected[key] = (as_of, str(entry['expectedLabel']))
     rows = raw.filter(pl.col('sourceRow').is_in(
         [int(key.removeprefix('SAML-')) for key in expected])).collect(engine='streaming')
     resolved = {saml.transaction_id(row['sourceRow']): (row['timestamp'], row['Is_laundering'])
                 for row in rows.iter_rows(named=True)}
-    if len(expected) != 500 or resolved != expected:
+    if resolved != expected:
         raise ValueError('Earlier targets differ from the source CSV')
     return set(expected), rows.select(*saml.PAIR).unique()
 
@@ -85,9 +88,10 @@ def verify_csv(data, cases, observations, promoted):
             & (pl.col('sourceRow') != row['sourceRow']))
         if prior_or_tied.height:
             raise ValueError('A promoted pair has a prior or same-timestamp record in the raw CSV')
+    return by_id
 
 
-def evaluate(source, packet, model, config, protocol, data):
+def score_cases(source, packet, model, config, protocol):
     cases, observations = [], []
     activity = baseline.RecipientActivity(source)
     fit = model['variants'][detector.replay_module.ML_VARIANT]['model']
@@ -104,6 +108,11 @@ def evaluate(source, packet, model, config, protocol, data):
         status = pair_status(source, target, graph['windowStart'], protocol['historyFrom'])
         cases.append({**item, 'graph': graph, 'ruleFlagged': rule['flagged']})
         observations.append({'rule': rule['ruleScore'], 'ruleMl': score, 'target': target, 'pairStatus': status})
+    return cases, observations
+
+
+def evaluate(source, packet, model, config, protocol, data):
+    cases, observations = score_cases(source, packet, model, config, protocol)
     tie, values = weights.rank_inputs(cases, observations, [{'flagged': None}] * len(cases))
     order = sorted(range(len(cases)), key=lambda i: (-values['ruleMl'][i], tie[i]))
     budget = protocol['reviewBudget']
