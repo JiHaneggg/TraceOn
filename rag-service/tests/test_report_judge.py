@@ -21,6 +21,7 @@ from corpus import canonical, digest
 from evidence_lookup import EvidenceError
 from rag_server import handler_for
 from report_judge import judge_verified_report
+from rules import score
 from test_agent_judge import KEY, model_response, provider_reply
 
 
@@ -65,6 +66,42 @@ class ReportJudgeTest(unittest.TestCase):
         self.assertEqual(judge['identity']['reportId'], original['report']['reportId'])
         self.assertEqual(self.inputs, original)
         self.assertNotIn(KEY, json.dumps(result))
+
+    def test_repeat_deposit_count_and_transactions_reach_judge(self):
+        base = self.inputs['graph']['edges'][0]
+        stamps = ['2023-04-01T12:00:00', '2023-04-06T09:00:00',
+                  '2023-04-07T10:00:00', '2023-04-08T12:00:00']
+        ids = [f'TX-{910000000 + i:09}' for i in range(1, 5)]
+        graph = {**deepcopy(self.inputs['graph']), 'targetTxId': ids[-1],
+                 'windowStart': stamps[0], 'asOf': stamps[-1],
+                 'nodes': [{'accountKey': key} for key in ('101:TEST1', '101:TEST2')],
+                 'edges': [{**base, 'txId': key, 'timestamp': stamp, 'paymentFormat': 'Cash Deposit',
+                            'fromAccountKey': '101:TEST1', 'toAccountKey': '101:TEST2'}
+                           for key, stamp in zip(ids, stamps, strict=True)]}
+        graph['meta']['repeatCashDeposit'] = {'policyId': 'repeat-cash-deposit-v1', 'windowDays': 7,
+                                             'transactionCount': 4, 'evidenceTxIds': ids}
+        rules = score(graph)
+        self.assertFalse(rules['flagged'])
+        inputs = {'graph': graph, 'ruleResult': rules}
+        prepared = self.tools.call('prepare_review_report', inputs)
+        self.assertTrue(prepared['verification']['valid'])
+        self.inputs = {**inputs, 'report': prepared['report']}
+
+        def provider(request, timeout):
+            payload = json.loads(json.loads(request.data)['input'][1]['content'])
+            fact = next(row for row in payload['facts'] if row['factId'] == 'signal.repeatCashDeposit.transactionCount')
+            self.assertEqual((fact['value'], fact['evidenceTxIds']), (4, ids))
+            self.assertIn('같은 방향의 현금 입금 근거 4건', payload['draft'])
+            return provider_reply(model_response(payload))
+
+        result, transport = self.run_judge(provider)
+        transport.assert_called_once()
+        self.assertEqual(result['judge']['decisionStatus'], 'passed')
+        for field, invalid in [('timestamp', stamps[-1]), ('paymentFormat', 'Cash'), ('toAccountKey', '101:TEST1')]:
+            changed = deepcopy(graph)
+            changed['edges'][0][field] = invalid
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.tools.call('build_evidence_context', {'graph': changed})
 
     def test_insufficient_evidence_is_a_scored_hold(self):
         result, _ = self.run_judge(lambda request, timeout:self.reply(request, timeout, 'insufficient'))

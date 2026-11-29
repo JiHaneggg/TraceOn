@@ -6,7 +6,7 @@ rule result is checked against the existing deterministic rule engine/config.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
 from pathlib import Path
 import re
@@ -69,6 +69,32 @@ def summarize(edges):
             "elapsedSeconds": str(seconds)}
 
 
+def repeat_deposit_evidence(graph, target, edges):
+    signal = graph.get("meta", {}).get("repeatCashDeposit")
+    if signal is None:
+        return None
+    if (not isinstance(signal, dict) or set(signal) != {"policyId", "windowDays", "transactionCount", "evidenceTxIds"}
+            or signal["policyId"] != "repeat-cash-deposit-v1"
+            or signal["windowDays"] != 7 or signal["transactionCount"] != 4):
+        raise ValueError("Invalid repeat deposit policy")
+    ids = signal["evidenceTxIds"]
+    if (not isinstance(ids, list) or len(ids) != 4 or not all(isinstance(key, str) and key in edges for key in ids)
+            or len(set(ids)) != 4 or ids[-1] != target["txId"]):
+        raise ValueError("Invalid repeat deposit evidence IDs")
+    as_of = datetime.fromisoformat(graph["asOf"])
+    start = datetime.fromisoformat(graph["windowStart"])
+    sender, recipient = target["fromAccountKey"], target["toAccountKey"]
+    if (as_of - start != timedelta(days=7) or target["timestamp"] != graph["asOf"]
+            or sender == recipient or ids[:-1] != sorted(ids[:-1], key=lambda key: (edges[key]["timestamp"], key))):
+        raise ValueError("Invalid repeat deposit evidence scope")
+    for key in ids:
+        edge = edges[key]
+        if (edge["fromAccountKey"] != sender or edge["toAccountKey"] != recipient or edge["paymentFormat"] != "Cash Deposit"
+                or (key != target["txId"] and not start <= datetime.fromisoformat(edge["timestamp"]) < as_of)):
+            raise ValueError("Repeat deposit evidence does not match the original transaction fields")
+    return signal
+
+
 def build_context(index, graph, rule_result=None, query=None):
     validate_graph(graph)
     if rule_result is not None and not isinstance(rule_result, dict):
@@ -79,6 +105,7 @@ def build_context(index, graph, rule_result=None, query=None):
         raise ValueError("ruleResult does not match the graph and deterministic rule configuration")
     edges = {edge["txId"]: edge for edge in graph["edges"]}
     target = edges[graph["targetTxId"]]
+    repeat_deposit = repeat_deposit_evidence(graph, target, edges)
     facts = []
 
     def add_fact(fact_id, value, evidence_ids):
@@ -101,6 +128,13 @@ def build_context(index, graph, rule_result=None, query=None):
             else:
                 add_fact(f"finding.{i}.{key}", value, ids)
         findings.append({**finding, "findingId": f"finding.{i}", "verifiedSummary": summary})
+    highlight_ids = {tx for finding in findings for tx in finding["evidenceTxIds"]}
+    if repeat_deposit:
+        ids = repeat_deposit["evidenceTxIds"]
+        highlight_ids.update(ids)
+        add_fact("signal.repeatCashDeposit.transactionCount", len(ids), ids)
+        add_fact("signal.repeatCashDeposit.firstTimestamp", edges[ids[0]]["timestamp"], ids)
+        add_fact("signal.repeatCashDeposit.lastTimestamp", edges[ids[-1]]["timestamp"], ids)
     searches = [index.search(GENERAL_QUERY if query is None else query), index.search(CDD_QUERY, top_k=2)]
     presentation = getattr(index, "presentation_version", None)
     has_domestic_law = any(row["sourceKind"] == "law" and row["jurisdiction"] == "KR" for row in index.chunks)
@@ -134,9 +168,8 @@ def build_context(index, graph, rule_result=None, query=None):
                "graphSha256": digest(canonical(graph)), "corpusSha256": index.corpus_hash,
                "targetTransaction": target, "scopeSummary": summarize(list(edges.values())),
                "ruleResult": checked, "findings": findings, "reportFacts": facts,
-               "highlightTxIds": sorted({tx for finding in findings for tx in finding["evidenceTxIds"]}),
-               "evidenceTransactions": [edges[tx] for tx in sorted({target['txId']} | {
-                   tx for finding in findings for tx in finding["evidenceTxIds"]})],
+               "highlightTxIds": sorted(highlight_ids),
+               "evidenceTransactions": [edges[tx] for tx in sorted({target['txId']} | highlight_ids)],
                "retrieval": searches, "citations": list(citations.values()),
                "scope": {"asOf": graph["asOf"], "windowStart": graph["windowStart"],
                          "subgraphTruncated": bool(graph.get("meta", {}).get("truncated")),
@@ -155,6 +188,8 @@ def build_context(index, graph, rule_result=None, query=None):
                    "documentClaimsMustReference": "citations.chunkId + exact quote",
                    "noEvidenceBehavior": "근거 부족으로 명시하고 추가 자료를 요청",
                    "freeTextSemanticVerification": "사람/별도 검증 필요; 구조화 검증만으로 환각 0%를 보장하지 않음"}}
+    if repeat_deposit:
+        context["repeatCashDeposit"] = repeat_deposit
     if presentation:
         context["sourceGroups"] = source_groups(context["citations"])
         context["evidencePresentationVersion"] = presentation

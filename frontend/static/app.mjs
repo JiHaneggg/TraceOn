@@ -1,6 +1,6 @@
 import {RelationshipGraph} from './graph.mjs';
 import {accountParts,accountShort,accountActivity,amountText,decimalText,timeText,durationText,ruleName,visibleTransactionIds} from './format.mjs';
-import {buildFlow,primaryFinding,sourceSeconds} from './flow.mjs';
+import {buildFlow,displayedFindings,primaryFinding,sourceSeconds} from './flow.mjs';
 import {ReviewPanel} from './review.mjs';
 import {assertExpandedPayload,expandableAccounts} from './expansion-format.mjs';
 import {HistoryPanel} from './history.mjs';
@@ -111,14 +111,14 @@ async function expandAccount(key=$('expand-account').value){
     const payload=assertGraphPayload(await api('/api/graph/expand',state.controller.signal,{snapshotId:before.reviewSnapshotId,accountKey:key}));
     if(request!==state.request)return;
     assertExpandedPayload(before,payload);
-    state.payload=payload;state.finding=payload.ruleResult.findings.find(row=>row.ruleId===ruleId)||primaryFinding(payload);state.flow=buildFlow(payload,state.finding);state.mode='all';state.page=0;
+    state.payload=payload;state.finding=displayedFindings(payload).find(row=>row.ruleId===ruleId)||primaryFinding(payload);state.flow=buildFlow(payload,state.finding);state.mode='all';state.page=0;
     renderMetrics();updateModes();graph.setData(payload,state.mode,state.finding);$('labels').setAttribute('aria-pressed',String(graph.labels));renderFlow();renderFindings();renderTable();updateNotice();selectItem('account',key,false);
     review.setContext(payload,state.finding);$('graph-overlay').hidden=true;connection(true);
     $('query-time').textContent=`추가 조회 ${payload.accountExpansion.pagesUsed}회 · 이전 초안 무효화 · 시연용 부분 데이터`;
   }catch(error){
     if(error.name==='AbortError'||request!==state.request)return;
     state.expansionError=error.message;
-    state.expansionInvalid=['dataset_changed','source_changed','graph_superseded','expansion_expired','review_expired'].includes(error.code)||!error.code;
+    state.expansionInvalid=['dataset_changed','source_changed','graph_superseded','expansion_expired','review_expired','snapshot_expired'].includes(error.code)||!error.code;
     if(state.expansionInvalid)overlay('거래를 다시 조회해 주세요',error.message,true);
     else{$('graph-overlay').hidden=true;review.setContext(before,state.finding);}
   }finally{
@@ -150,17 +150,17 @@ async function openHistory(id){
 
 function renderMetrics(){
   const p=state.payload;$('rule-score').textContent=p.ruleResult.ruleScore;$('score-fill').style.width=`${Math.max(0,Math.min(100,p.ruleResult.ruleScore))}%`;
-  $('score-state').textContent=p.ruleResult.findings.length?'검토 필요':'탐지 없음';$('account-count').textContent=p.summary.accounts;
+  $('score-state').textContent=p.ruleResult.findings.length?'검토 필요':p.graph.meta.repeatCashDeposit?'보조 검토 후보':'탐지 없음';$('account-count').textContent=p.summary.accounts;
   const hybrid=p.hybridScore, hybridLabel=$('hybrid-score');
   hybridLabel.hidden=hybrid?.targetTxId!==p.graph.targetTxId||hybrid.asOf!==p.graph.asOf
     ||!Number.isFinite(hybrid.score)||hybrid.score<0||hybrid.score>1;
   hybridLabel.textContent=hybridLabel.hidden?'':`룰+ML 우선순위 ${hybrid.score.toFixed(3)} / 1`;
-  $('transaction-count').textContent=p.summary.transactions;$('pattern-count').textContent=p.summary.patterns;
+  $('transaction-count').textContent=p.summary.transactions;$('pattern-count').textContent=displayedFindings(p).length;
   $('hop-caption').textContent=`이전 ${$('days').value}일 · 최대 ${p.graph.meta.hops}홉`;
   $('evidence-caption').textContent=p.highlightTxIds.length?`근거 거래 ${p.highlightTxIds.length}건 · 추가 확인 필요`:'현재 조건의 탐지 없음 · 정상 확정 아님';
-  $('graph-scope').textContent=`${p.graph.meta.hops}홉 · 부분 조회`;$('table-count').textContent=p.summary.transactions;$('findings-count').textContent=p.summary.patterns;
+  $('graph-scope').textContent=`${p.graph.meta.hops}홉 · 부분 조회`;$('table-count').textContent=p.summary.transactions;$('findings-count').textContent=displayedFindings(p).length;
   $('identity-check').hidden=false;$('identity-tx').textContent=p.graph.targetTxId;
-  $('identity-result').textContent=`원본 연결 확인 · 표·그래프 ${p.graph.edges.length}건 / 룰 근거 ${p.highlightTxIds.length}건 ID 일치`;
+  $('identity-result').textContent=`원본 연결 확인 · 표·그래프 ${p.graph.edges.length}건 / 검토 근거 ${p.highlightTxIds.length}건 ID 일치`;
 }
 
 function tagsFor(txId){
@@ -192,17 +192,18 @@ function selectItem(kind,key,reveal=true){
 
 function renderFlow(){
   const p=state.payload,flow=state.flow,picker=$('pattern-picker');picker.replaceChildren();
-  for(const [i,finding] of p.ruleResult.findings.entries()){
-    const button=element('button','pattern-choice',`${String(i+1).padStart(2,'0')} ${ruleName(finding.ruleId)} · ${finding.score}점`);
-    button.setAttribute('aria-pressed',String(finding===state.finding));button.dataset.finding=String(i);
+  for(const [i,finding] of displayedFindings(p).entries()){
+    const button=element('button','pattern-choice',`${String(i+1).padStart(2,'0')} ${ruleName(finding.ruleId)} · ${finding.score===null?'보조 후보':finding.score+'점'}`);
+    button.setAttribute('aria-pressed',String(finding.ruleId===state.finding?.ruleId));button.dataset.finding=String(i);
     button.addEventListener('click',()=>{setMode('evidence',finding);selectItem('transaction',state.flow.rows[0].txId,false);});picker.append(button);
   }
   const box=$('flow-summary');box.replaceChildren();
   const title=element('h4','',flow.kind==='TARGET'?'대상 거래 · 탐지 근거 없음':ruleName(flow.kind));
-  const shape=flow.kind==='FAN_IN'?`${flow.accounts.length-1}개 송금 계좌 → 1개 집금 계좌`:flow.kind==='FAN_OUT'?`1개 송금 계좌 → ${flow.accounts.length-1}개 수취 계좌`:flow.kind==='CYCLE'?`${flow.accounts.length}개 계좌 · ${flow.rows.length}단계 · 시작 계좌로 복귀`:'현재 룰 조건에 해당하는 패턴이 없습니다.';
+  const shape=flow.kind==='REPEAT_CASH_DEPOSIT'?'같은 송금인 → 수취인':flow.kind==='FAN_IN'?`${flow.accounts.length-1}개 송금 계좌 → 1개 집금 계좌`:flow.kind==='FAN_OUT'?`1개 송금 계좌 → ${flow.accounts.length-1}개 수취 계좌`:flow.kind==='CYCLE'?`${flow.accounts.length}개 계좌 · ${flow.rows.length}단계 · 시작 계좌로 복귀`:'현재 룰 조건에 해당하는 패턴이 없습니다.';
   const heading=element('div','flow-heading');heading.append(title,element('span','flow-shape',shape));box.append(heading);
   const config=p.ruleResult.config,minimum=flow.kind==='FAN_IN'?(config.fan_in_min_counterparties??config.min_counterparties):(config.fan_out_min_counterparties??config.min_counterparties);
-  const reason=flow.kind==='FAN_IN'?`대상 거래 이전 ${durationText(config.window_minutes*60)} 범위에서 ${minimum}개 이상의 서로 다른 계좌로부터 입금되어 집금 룰에 해당합니다.`:
+  const reason=flow.kind==='REPEAT_CASH_DEPOSIT'?'직전 7일의 같은 방향 현금 입금 3건과 대상 거래를 확인해 보조 검토 후보로 표시했습니다.':
+    flow.kind==='FAN_IN'?`대상 거래 이전 ${durationText(config.window_minutes*60)} 범위에서 ${minimum}개 이상의 서로 다른 계좌로부터 입금되어 집금 룰에 해당합니다.`:
     flow.kind==='FAN_OUT'?`대상 거래 이전 ${durationText(config.window_minutes*60)} 범위에서 ${minimum}개 이상의 서로 다른 계좌로 송금되어 분산 송금 룰에 해당합니다.`:
     flow.kind==='CYCLE'?`거래 시각이 역전되지 않는 ${flow.rows.length}단계 연결이 시작 계좌로 돌아옵니다. 동일 자금의 순환 여부는 추가 확인이 필요합니다.`:
     '핵심 경로에서는 대상 거래만 표시합니다. 탐지 없음은 정상 거래의 확정 판정이 아닙니다.';
@@ -287,10 +288,11 @@ function renderTable(){
 
 function renderFindings(){
   const p=state.payload,list=$('findings-list');list.replaceChildren();
-  if(!p.ruleResult.findings.length){list.append(element('div','empty-note','현재 조회 범위와 기본 룰 설정에서는 탐지 조건에 해당하는 패턴이 없습니다. 정상 거래의 확정 판정은 아닙니다.'));return;}
-  for(const [index,finding] of p.ruleResult.findings.entries()){
-    const card=element('article','finding');const top=element('div','finding-top');top.append(element('span','finding-number',String(index+1).padStart(2,'0')),element('h4','',ruleName(finding.ruleId)),element('span','tag evidence',`룰 ${finding.score}점`));
-    const detail=element('p','',finding.ruleId==='CYCLE'?'시간 순서에 따라 계좌를 거쳐 시작 계좌로 돌아오는 구조가 관찰됐습니다.':finding.ruleId==='FAN_IN'?'여러 계좌에서 한 계좌로 자금이 모이는 구조가 관찰됐습니다.':'한 계좌에서 여러 계좌로 자금이 나뉘어 송금되는 구조가 관찰됐습니다.');
+  const findings=displayedFindings(p);
+  if(!findings.length){list.append(element('div','empty-note','현재 조회 범위와 기본 룰 설정에서는 탐지 조건에 해당하는 패턴이 없습니다. 정상 거래의 확정 판정은 아닙니다.'));return;}
+  for(const [index,finding] of findings.entries()){
+    const card=element('article','finding');const top=element('div','finding-top');top.append(element('span','finding-number',String(index+1).padStart(2,'0')),element('h4','',ruleName(finding.ruleId)),element('span','tag evidence',finding.score===null?'보조 검토 후보':`룰 ${finding.score}점`));
+    const detail=element('p','',finding.ruleId==='REPEAT_CASH_DEPOSIT'?'같은 방향 현금 입금 4건의 원본 시각과 거래 ID를 확인할 수 있습니다.':finding.ruleId==='CYCLE'?'시간 순서에 따라 계좌를 거쳐 시작 계좌로 돌아오는 구조가 관찰됐습니다.':finding.ruleId==='FAN_IN'?'여러 계좌에서 한 계좌로 자금이 모이는 구조가 관찰됐습니다.':'한 계좌에서 여러 계좌로 자금이 나뉘어 송금되는 구조가 관찰됐습니다.');
     const info=element('div','finding-meta');info.append(element('span','',`근거 거래 ${finding.evidenceTxIds.length}건`));
     if(finding.facts.elapsedSeconds!==undefined)info.append(element('span','',`경과 ${durationText(finding.facts.elapsedSeconds)}`));
     if(finding.facts.counterpartyCount!==undefined)info.append(element('span','',`상대 계좌 ${finding.facts.counterpartyCount}개`));
@@ -324,7 +326,8 @@ async function initialize(){
   try{graph=new RelationshipGraph($('graph'),selectItem,counts=>{$('visible-count').textContent=`표시 ${counts.accounts}계좌 · ${counts.transactions}거래`;});}
   catch(error){overlay('그래프를 표시할 수 없습니다',error.message,true);return;}
   review=new ReviewPanel(txId=>{selectItem('transaction',txId);$('flow-summary').scrollIntoView({behavior:'smooth',block:'start'});},()=>loadTransaction(state.selectedId),()=>historyPanel?.sync());
-  historyPanel=new HistoryPanel(()=>({payload:state.payload,reviewId:review.result?.reviewId||null,busy:state.expanding||state.expansionInvalid||review.pending}),openHistory);
+  historyPanel=new HistoryPanel(()=>({payload:state.payload,reviewId:review.result?.reviewId||null,
+    canRecord:!isFixture()&&review.result?.verification?.valid===true,busy:state.expanding||state.expansionInvalid||review.pending}),openHistory);
   $('history-live').addEventListener('click',()=>loadTransaction(state.selectedId));
   $('help-open').addEventListener('click',()=>$('help-dialog').showModal());$('help-close').addEventListener('click',()=>$('help-dialog').close());
   $('case-search').addEventListener('input',renderCases);$('mobile-cases').addEventListener('change',event=>loadTransaction(event.target.value));

@@ -25,7 +25,7 @@ export function factValue(context,fact){
   return decimalText(value);
 }
 export function focusedFacts(result,all=false){
-  const prefix=result.focus.findingIndex===null?null:`finding.${result.focus.findingIndex}.`;
+  const prefix=result.focus.findingIndex===null?(result.context.repeatCashDeposit?'signal.repeatCashDeposit.':null):`finding.${result.focus.findingIndex}.`;
   return result.context.reportFacts.filter(fact=>all||fact.factId.startsWith('target.')||fact.factId==='rule.score'||prefix&&fact.factId.startsWith(prefix));
 }
 export function groupedCitations(result){

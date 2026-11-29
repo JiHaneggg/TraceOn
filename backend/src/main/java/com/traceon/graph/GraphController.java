@@ -53,8 +53,17 @@ public class GraphController {
                 markdown?str(child(review,"report"),"markdown").getBytes(StandardCharsets.UTF_8):bytes(review));
     }
     @PostMapping("/history/save") public Object save(@RequestBody byte[] raw,HttpServletRequest request) {
-        query(request,Set.of(),Set.of());var b=body(raw,"snapshotId","reviewId");String review=b.get("reviewId")==null?null:field(b,"reviewId");
-        return history.bounded(()->history.save(field(b,"snapshotId"),review));
+        query(request,Set.of(),Set.of());
+        Map<String,Object> b;
+        try {
+            b=parse(raw);
+            if(!b.keySet().equals(Set.of("snapshotId","reviewId"))
+                    && !b.keySet().equals(Set.of("snapshotId","reviewId","humanReview"))) throw invalid();
+        } catch(RuntimeException ex) { throw invalid(); }
+        String snapshot=field(b,"snapshotId"), review=b.get("reviewId")==null?null:field(b,"reviewId");
+        if(!b.containsKey("humanReview"))return history.bounded(()->history.save(snapshot,review));
+        var decision=HistoryService.reviewDecision(b.get("humanReview"));
+        return history.bounded(()->history.save(snapshot,review,decision));
     }
     @GetMapping("/history") public Object listing(HttpServletRequest request){var q=query(request,Set.of("cursor"),Set.of());return history.bounded(()->history.listing(q.get("cursor")));}
     @GetMapping("/history/open") public Object open(HttpServletRequest request){var q=query(request,Set.of("historyId"),Set.of("historyId"));return history.bounded(()->history.open(q.get("historyId")));}

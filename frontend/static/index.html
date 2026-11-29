@@ -17,8 +17,13 @@
       <div class="page-heading"><div><span class="eyebrow">FOLLOW THE TRANSACTION</span><h2>거래 관계 분석</h2><p>연결된 계좌와 자금 흐름을 따라, 판단의 근거를 확인합니다.</p></div><button id="export" class="button secondary" disabled><span aria-hidden="true">↓</span> 조회 JSON</button></div>
       <section class="history-card" aria-label="분석 이력 저장과 다시 열기">
         <div class="history-heading"><div><span class="section-kicker">SAVED ANALYSES</span><h3>분석 이력 <span id="history-count" class="soft-chip">—</span></h3><p>저장 당시 그래프·룰과 준비한 초안을 보관합니다. 서버를 다시 켜도 남아 있습니다.</p></div><div class="history-actions"><button id="history-refresh" class="button secondary">목록 새로고침</button><button id="history-save" class="button secondary" disabled>그래프·룰 저장</button></div></div>
+        <fieldset id="human-review-form" class="human-review-form" hidden>
+          <legend>사람 검토 결과</legend>
+          <label>결정<select id="human-review-decision"><option value="">결정 없이 저장</option><option value="approved">초안 승인</option><option value="revision_requested">수정 요청</option><option value="rejected">초안 반려</option></select></label>
+          <label>검토 사유<textarea id="human-review-note" maxlength="500" rows="2"></textarea></label>
+        </fieldset>
         <p id="history-message" class="history-message" role="status">초안을 준비한 뒤 저장하면 인용 원문도 함께 보관합니다.</p><div id="history-list" class="history-list"></div><button id="history-more" class="text-button" hidden>이력 더 보기</button>
-        <div id="history-view" class="history-view" hidden><strong id="history-view-text"></strong><div><button id="history-live" class="button secondary">현재 자료로 새 분석</button></div></div>
+        <div id="history-view" class="history-view" hidden><strong id="history-view-text"></strong><p id="human-review-archived" hidden></p><div><button id="history-live" class="button secondary">현재 자료로 새 분석</button></div></div>
       </section>
       <label class="mobile-case">분석 거래<select id="mobile-cases" aria-label="모바일 거래 선택"><option>목록 확인 중</option></select></label>
       <section class="target-strip" aria-label="분석 대상 거래"><div class="target-mark">↗</div><div class="target-title"><span>분석 대상</span><strong id="target-id">거래를 선택하세요</strong></div><div class="target-flow" id="target-flow">선택 거래의 원본 응답을 확인합니다.</div><div class="target-amount" id="target-amount">—</div><button id="refresh" class="icon-button" title="현재 조건으로 다시 조회" aria-label="현재 조건으로 다시 조회">↻</button></section>

@@ -19,8 +19,14 @@ public class HistoryService {
         try{return action.get();}finally{gate.release();}
     }
     public Map<String,Object> save(String snapshotId,String reviewId) {
+        return save(snapshotId,reviewId,null);
+    }
+    public Map<String,Object> save(String snapshotId,String reviewId,Map<String,Object> decision) {
+        if(decision!=null && reviewId==null)
+            throw new ApiException(400,"verified_draft_required","사람 검토 결과는 검증된 초안과 함께 저장해 주세요.");
         var payload=graphs.current(snapshotId);payload.remove("reviewSnapshotId");
         var capture=obj("payload",payload,"review",null,"citations",obj(),"componentSha256",components());
+        if(decision!=null)capture.put("humanReview",reviewDecision(decision));
         if(reviewId!=null) {
             long deadline=System.nanoTime()+Duration.ofSeconds(30).toNanos();
             var record=reviews.recordForSave(reviewId);
@@ -44,6 +50,16 @@ public class HistoryService {
         });
         return obj("schemaVersion","1.0","history",metadata(saved),"created",saved.created());
     }
+    static Map<String,Object> reviewDecision(Object raw) {
+        if(raw instanceof Map<?,?> values && values.keySet().equals(Set.of("decision","note"))
+                && values.get("decision") instanceof String decision
+                && Set.of("approved","revision_requested","rejected").contains(decision)
+                && values.get("note") instanceof String note && !note.isBlank()
+                && note.strip().length()<=500
+                && note.codePoints().noneMatch(c->Character.isISOControl(c) && c!='\n' && c!='\r'))
+            return obj("decision",decision,"note",note.strip());
+        throw new ApiException(400,"invalid_human_review","승인·수정 요청·반려를 선택하고 500자 이내의 검토 사유를 적어 주세요.");
+    }
     private static void checkDeadline(long deadline){if(System.nanoTime()>=deadline)throw new ApiException(503,"history_capture_timeout","원문 수집 시간이 초과됐습니다. 저장본은 생성하지 않았습니다.");}
     private static Map<String,Object> components() {
         var out=obj();for(Class<?> type:List.of(GraphService.class,ReviewService.class,HistoryService.class,HistoryStore.class,JudgeResult.class)){
@@ -58,16 +74,24 @@ public class HistoryService {
         check(byId.keySet().containsAll((List<?>)payload.get("highlightTxIds")));
         var evidence=new TreeSet<String>();for(var finding:rows(child(payload,"ruleResult").get("findings")))
             for(Object id:(List<?>)finding.get("evidenceTxIds"))evidence.add((String)id);
+        var repeatDeposit=RepeatCashDeposit.checked(graph);
+        if(repeatDeposit!=null)
+            for(Object id:(List<?>)repeatDeposit.get("evidenceTxIds"))evidence.add((String)id);
         check(evidence.equals(new HashSet<>((List<?>)payload.get("highlightTxIds"))));
         check(num(child(payload,"summary"),"transactions")==edges.size());
         var citations=child(capture,"citations");
-        if(capture.get("review")==null){check(citations.isEmpty());return;}
+        if(capture.get("review")==null){check(citations.isEmpty() && !capture.containsKey("humanReview"));return;}
+        if(capture.containsKey("humanReview")) {
+            try { check(reviewDecision(capture.get("humanReview")).equals(capture.get("humanReview"))); }
+            catch(ApiException ex) { check(false); }
+        }
         var review=child(capture,"review");var context=child(review,"context");var report=child(review,"report");var verification=child(review,"verification");
         ReviewService.checkVerification(verification,report);
         check(Boolean.TRUE.equals(verification.get("valid")) && hash(graph).equals(context.get("graphSha256"))
                 && context.get("graphSha256").equals(report.get("graphSha256")) && context.get("contextId").equals(report.get("contextId"))
                 && context.get("corpusSha256").equals(report.get("corpusSha256")) && graph.get("targetTxId").equals(context.get("targetTxId"))
                 && payload.get("ruleResult").equals(context.get("ruleResult")) && Boolean.TRUE.equals(report.get("humanReviewRequired"))
+                && Objects.equals(repeatDeposit,context.get(RepeatCashDeposit.KEY))
                 && obj("method","deterministic_template","llmCalled",false).equals(report.get("generation")));
         if(review.get("judge")!=null)JudgeResult.validate(child(review,"judge"),graph,child(payload,"ruleResult"),context,report);
         Set<String> chunkIds=new HashSet<>();
@@ -85,7 +109,8 @@ public class HistoryService {
         for(var tx:rows(context.get("evidenceTransactions")))check(tx.equals(byId.get(str(tx,"txId"))));
         var focus=child(review,"focus");var findings=rows(child(payload,"ruleResult").get("findings"));
         Object expected=null;
-        if(focus.get("findingIndex")==null && findings.isEmpty())expected=List.of(graph.get("targetTxId"));
+        if(focus.get("findingIndex")==null && repeatDeposit!=null)expected=repeatDeposit.get("evidenceTxIds");
+        else if(focus.get("findingIndex")==null && findings.isEmpty())expected=List.of(graph.get("targetTxId"));
         else if(focus.get("findingIndex") instanceof Number number && number.intValue()>=0 && number.intValue()<findings.size())expected=findings.get(number.intValue()).get("evidenceTxIds");
         check(expected!=null && expected.equals(focus.get("evidenceTxIds")));
     }
@@ -93,13 +118,15 @@ public class HistoryService {
     public static Map<String,Object> metadata(HistoryStore.Saved saved) {
         var body=saved.body();var capture=child(body,"capture");var payload=child(capture,"payload");var graph=child(payload,"graph");
         var review=capture.get("review")==null?null:child(capture,"review");
-        return obj("historyId",body.get("historyId"),"savedAt",body.get("savedAt"),"snapshotSha256",saved.sha(),"targetTxId",graph.get("targetTxId"),
+        var metadata=obj("historyId",body.get("historyId"),"savedAt",body.get("savedAt"),"snapshotSha256",saved.sha(),"targetTxId",graph.get("targetTxId"),
                 "transactions",rows(graph.get("edges")).size(),"accounts",rows(graph.get("nodes")).size(),"ruleScore",child(payload,"ruleResult").get("ruleScore"),
                 "hops",child(graph,"meta").get("hops"),"asOf",graph.get("asOf"),"windowStart",graph.get("windowStart"),
                 "additionalReadPages",child(payload,"accountExpansion").get("pagesUsed"),"hasReview",review!=null,
                 "reportId",review==null?null:child(review,"report").get("reportId"),"corpusSha256",review==null?null:child(review,"context").get("corpusSha256"),
                 "graphSha256",hash(graph),"integrity",obj("valid",true,"basis","saved_bundle_sha256_and_identity_checks","currentSourcesChecked",false),
                 "humanReviewRequired",true,"readyForSubmission",false,"sourceGraphComplete",false);
+        if(capture.containsKey("humanReview"))metadata.put("humanReview",capture.get("humanReview"));
+        return metadata;
     }
     public Map<String,Object> listing(String cursor) {
         var page=store.list(cursor);return obj("schemaVersion","1.0","items",page.items().stream().map(HistoryService::metadata).toList(),

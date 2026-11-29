@@ -38,10 +38,12 @@ public class ReviewService {
         return bounded(()->{
             var payload=graphs.current(snapshotId);var graph=child(payload,"graph");var rules=child(payload,"ruleResult");
             var findings=rows(rules.get("findings"));Map<String,Object> finding=null;
-            if(findings.isEmpty()){
-                if(findingIndex!=null)throw new ApiException(400,"invalid_finding","현재 조회에는 선택할 룰 근거가 없습니다.");
-            }else{
-                if(findingIndex==null || findingIndex<0 || findingIndex>=findings.size())
+            var repeatDeposit=RepeatCashDeposit.checked(graph);
+            if(findingIndex==null) {
+                if(!findings.isEmpty() && repeatDeposit==null)
+                    throw new ApiException(400,"invalid_finding","현재 조회의 탐지 경로를 선택해 주세요.");
+            } else {
+                if(findingIndex<0 || findingIndex>=findings.size())
                     throw new ApiException(400,"invalid_finding","현재 조회의 탐지 경로를 선택해 주세요.");
                 finding=findings.get(findingIndex);
             }
@@ -52,10 +54,13 @@ public class ReviewService {
                     && hash(graph).equals(report.get("graphSha256")) && rules.equals(context.get("ruleResult"))
                     && context.get("contextId").equals(report.get("contextId")) && context.get("corpusSha256").equals(report.get("corpusSha256"))
                     && obj("method","deterministic_template","llmCalled",false).equals(report.get("generation"))
-                    && Boolean.TRUE.equals(report.get("humanReviewRequired")));
+                    && Boolean.TRUE.equals(report.get("humanReviewRequired"))
+                    && Objects.equals(repeatDeposit, context.get(RepeatCashDeposit.KEY)));
             checkVerification(child(result,"verification"),report);
+            Object focusedIds = finding != null ? finding.get("evidenceTxIds")
+                    : repeatDeposit != null ? repeatDeposit.get("evidenceTxIds") : List.of(graph.get("targetTxId"));
             var focus=obj("findingIndex",findingIndex,"ruleId",finding==null?null:finding.get("ruleId"),
-                    "evidenceTxIds",finding==null?List.of(graph.get("targetTxId")):finding.get("evidenceTxIds"));
+                    "evidenceTxIds",focusedIds);
             var source=obj("targetTxId",graph.get("targetTxId"),"queriedAt",child(payload,"source").get("queriedAt"),
                     "graphSha256",hash(graph),"reportScope","complete_queried_graph","llmCalled",false);
             var record=obj("snapshotId",snapshotId,"focus",focus,"source",source,"inputs",inputs,"result",result);

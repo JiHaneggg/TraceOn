@@ -29,7 +29,7 @@ export class ReviewPanel{
     this.setContext(null,null);
   }
   setContext(payload,finding){
-    const index=finding?payload?.ruleResult.findings.indexOf(finding):null,key=payload?`${payload.reviewSnapshotId}:${index}`:null;
+    const index=finding&&finding.ruleId!=='REPEAT_CASH_DEPOSIT'?payload?.ruleResult.findings.indexOf(finding):null,key=payload?`${payload.reviewSnapshotId}:${index}`:null;
     if(key===this.key&&payload)return;
     this.key=key;this.payload=payload;this.findingIndex=index;this.result=null;this.archive=null;this.archiveInvalid=false;this.pending=false;this.pendingJudge=false;this.epoch.reset();this.controller?.abort();this.dialogEpoch.reset();this.dialogController?.abort();
     if($('review-evidence-dialog').open)$('review-evidence-dialog').close();
@@ -41,7 +41,7 @@ export class ReviewPanel{
   }
   setArchived(payload,result,history){
     this.setContext(null,null);this.archive=history;this.payload=payload;this.key='archive:'+history.historyId;this.result=result;this.findingIndex=result?.focus.findingIndex??null;
-    if(result){this.elapsed=0;this.render();this.tab('draft');}else{$('review-focus').textContent='저장 당시 결과 · 그래프·룰만 저장됨';$('review-empty').textContent='이 저장본에는 RAG 초안이 없습니다. 현재 자료로 새 분석을 시작하면 준비할 수 있습니다.';}
+    if(result){assertReviewResult(payload,result);this.elapsed=0;this.render();this.tab('draft');}else{$('review-focus').textContent='저장 당시 결과 · 그래프·룰만 저장됨';$('review-empty').textContent='이 저장본에는 RAG 초안이 없습니다. 현재 자료로 새 분석을 시작하면 준비할 수 있습니다.';}
     $('review-prepare').disabled=true;$('review-prepare').textContent='저장본 읽기 전용';this.onChange();
   }
   downloadState(enabled){for(const id of ['review-download-md','review-download-json'])$(id).disabled=!enabled||this.archiveInvalid;$('review-verify').disabled=!this.result||this.pending;$('review-verify').textContent=this.archive?'저장본 내용 검사':'초안 재검사';this.renderJudge();}

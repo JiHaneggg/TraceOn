@@ -25,6 +25,11 @@ public class GraphDatabase {
         TARGET("MATCH (s:Account)-[t:TRANSFER {txId:$txId}]->(d:Account) RETURN "+PROJECTION+" AS edge"),
         CASES("MATCH (s:Account)-[t:TRANSFER]->(d:Account) WHERE t.txId IN $ids RETURN "+PROJECTION+" AS edge ORDER BY t.txId"),
         VERIFY("MATCH (s:Account)-[t:TRANSFER]->(d:Account) WHERE t.txId IN $ids RETURN "+PROJECTION+" AS edge LIMIT $limit"),
+        PRIOR_CASH_DEPOSITS("""
+            MATCH (s:Account {accountKey:$sender})-[t:TRANSFER]->(d:Account {accountKey:$recipient})
+            WHERE t.paymentFormat = $format
+              AND t.timestamp >= localdatetime($since) AND t.timestamp < localdatetime($asOf)
+            RETURN """+PROJECTION+" AS edge ORDER BY t.timestamp DESC,t.txId DESC LIMIT 3"),
         PAGE("""
             MATCH (a:Account {accountKey:$accountKey})-[t:TRANSFER]-(b:Account)
             WHERE a <> b AND t.timestamp >= localdatetime($since) AND t.timestamp <= localdatetime($asOf)

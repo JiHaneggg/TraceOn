@@ -1,7 +1,14 @@
 // Presentation derived only from returned transaction IDs; never add a synthetic link.
 import {amountText} from './format.mjs';
 
+export function displayedFindings(payload) {
+  const rules=payload.ruleResult?.findings||[];
+  const repeat=payload.graph.meta?.repeatCashDeposit;
+  return repeat?[{ruleId:'REPEAT_CASH_DEPOSIT',evidenceTxIds:repeat.evidenceTxIds,score:null,facts:{}},...rules]:rules;
+}
+
 export function primaryFinding(payload) {
+  if(payload.graph.meta?.repeatCashDeposit)return displayedFindings(payload)[0];
   const findings=payload.ruleResult?.findings || [];
   return findings.map((finding,index)=>({finding,index})).sort((a,b)=>
     Number(b.finding.evidenceTxIds.includes(payload.graph.targetTxId))-Number(a.finding.evidenceTxIds.includes(payload.graph.targetTxId)) ||

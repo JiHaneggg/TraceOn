@@ -23,7 +23,7 @@ export function durationText(seconds) {
   if(minutes<60)return `${minutes}분${remaining?' '+remaining+'초':''}`;
   return `${Math.floor(minutes/60)}시간${minutes%60?' '+minutes%60+'분':''}${remaining?' '+remaining+'초':''}`;
 }
-export const ruleName = rule => ({CYCLE:'순환 송금',FAN_IN:'분산 집금',FAN_OUT:'다수 계좌 송금'}[rule] || rule);
+export const ruleName = rule => ({CYCLE:'순환 송금',FAN_IN:'분산 집금',FAN_OUT:'다수 계좌 송금',REPEAT_CASH_DEPOSIT:'반복 현금 입금'}[rule] || rule);
 export function accountActivity(edge,key) {
   if(edge.toAccountKey===key)return {direction:edge.fromAccountKey===key?'내부 이체':'입금',amount:edge.amountReceived,currency:edge.receivingCurrency};
   if(edge.fromAccountKey===key)return {direction:'출금',amount:edge.amountPaid,currency:edge.paymentCurrency};

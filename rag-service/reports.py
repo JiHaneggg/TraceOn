@@ -53,6 +53,15 @@ def observation_catalog(context):
                              f"근거 거래 사이 경과 시간은 {facts[prefix+'.elapsedSeconds']}초입니다. "
                              "그래프 구조만으로 범죄나 동일 원금의 이동을 입증하지 않습니다.",
                      "factIds": [prefix + ".transactionCount", prefix + ".elapsedSeconds"]})
+    if context.get("repeatCashDeposit"):
+        prefix = "signal.repeatCashDeposit"
+        rows.append({
+            "observationId": "repeat_cash_deposit",
+            "text": f"같은 방향의 현금 입금 근거 {facts[prefix+'.transactionCount']}건(대상 포함)이 직전 7일 범위에서 확인됐습니다. "
+                    f"근거의 시각은 {facts[prefix+'.firstTimestamp']}부터 {facts[prefix+'.lastTimestamp']}까지입니다. "
+                    "이 관찰을 보조 검토 후보로 표시합니다.",
+            "factIds": [prefix + ".transactionCount", prefix + ".firstTimestamp", prefix + ".lastTimestamp"],
+        })
     if not context["findings"]:
         rows.append({"observationId": "no_rule_finding", "text": "현재 조회 범위와 룰 설정에서는 해당 룰의 탐지 조건을 충족하지 않았습니다. 정상 거래의 확정 판정은 아닙니다.", "factIds": ["rule.score"]})
     if context.get("evidenceFitness"):

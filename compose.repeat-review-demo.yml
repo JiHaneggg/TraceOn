@@ -1,0 +1,16 @@
+services:
+  neo4j:
+    ports: !reset []
+    environment:
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    volumes:
+      - ./artifacts/repeat-cash-fixture:/repeat-fixture:ro
+  rag:
+    environment:
+      OPENAI_API_KEY: ""
+      OPENAI_MODEL: ""
+  backend:
+    volumes:
+      - ./artifacts/repeat-cash-fixture:/app/demo:ro

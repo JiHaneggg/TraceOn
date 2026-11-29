@@ -7,4 +7,10 @@
 .history-message,.history-empty{font-size:12px;line-height:1.7;color:#6b7d73;margin:10px 0 0}.history-error{color:#9a4338}
 .history-view{margin-top:12px;padding:12px;border:1px solid #d3bfa3;border-radius:7px;background:#fbf4e8;color:#7e603f;font-size:12px;line-height:1.8}
 .history-view button{margin-top:7px}.history-view[hidden]{display:none}
+.human-review-form{display:grid;grid-template-columns:minmax(150px,1fr) minmax(180px,3fr);gap:12px;margin-top:14px;padding:12px;border:1px solid #d9e2db;border-radius:7px;font-size:12px}
+.human-review-form[hidden]{display:none}
+.human-review-form label{display:grid;gap:4px;min-width:0}
+.human-review-form select,.human-review-form textarea{width:100%;border:1px solid #d9e2db;border-radius:5px;padding:7px;font:inherit}
+#human-review-archived{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:600px){.human-review-form{grid-template-columns:1fr}}
 @media(max-width:600px){.history-card{padding:15px}.history-heading{align-items:stretch;flex-direction:column}.history-actions{flex-wrap:wrap}.history-actions button{flex:1}.history-list{grid-template-columns:1fr}}

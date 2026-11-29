@@ -88,6 +88,14 @@ public class GraphService {
             var target=found.getFirst();String asOf=str(target,"timestamp");
             String since=LocalDateTime.parse(asOf).minusDays(days).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"));
             Map<String,Map<String,Object>> selected=index(found);
+            Map<String,Object> repeatDeposit = null;
+            if (days == RepeatCashDeposit.DAYS && RepeatCashDeposit.eligible(target)) {
+                var prior = read.edges(GraphDatabase.Query.PRIOR_CASH_DEPOSITS,
+                        obj("sender", target.get("fromAccountKey"), "recipient", target.get("toAccountKey"),
+                            "format", RepeatCashDeposit.FORMAT, "since", since, "asOf", asOf));
+                repeatDeposit = RepeatCashDeposit.fromPrior(target, since, prior);
+                if (repeatDeposit != null) selected.putAll(index(prior));
+            }
             Set<String> frontier=new TreeSet<>(List.of(str(target,"fromAccountKey"),str(target,"toAccountKey"))),visited=new HashSet<>();
             var accounts=new LinkedHashMap<String,Object>();boolean truncated=false;
             for (int depth=0;depth<hops;depth++) {
@@ -102,6 +110,8 @@ public class GraphService {
                     truncated|=rows.size()>50;
                     for (var edge:visible) {
                         if (!selected.containsKey(str(edge,"txId")) && selected.size()>=MAX_EDGES) { truncated=true;continue; }
+                        if (selected.containsKey(str(edge,"txId")) && !selected.get(str(edge,"txId")).equals(edge))
+                            throw changed("source_changed");
                         selected.put(str(edge,"txId"),edge);
                         next.add(str(edge,"fromAccountKey"));next.add(str(edge,"toAccountKey"));
                     }
@@ -112,6 +122,7 @@ public class GraphService {
                     "edges",sortedEdges(selected),"nodes",nodes(selected.values()),
                     "meta",obj("hops",hops,"maxNeighbors",50,"maxEdges",MAX_EDGES,"truncated",truncated,
                             "timeDirection","past-only","sourceScope",version.get("name"),"sourceGraphComplete",false));
+            if (repeatDeposit != null) child(graph, "meta").put(RepeatCashDeposit.KEY, repeatDeposit);
             var payload=render(graph);
             if (!version.equals(read.version())) throw new ApiException(409,"dataset_changed","조회 중 자료가 변경됐습니다. 다시 조회해 주세요.");
             var state=obj("version",version,"accounts",accounts,"pages",0,"initialTransactionCount",selected.size(),
@@ -126,6 +137,9 @@ public class GraphService {
         var rules=http.call(ruleUrl,obj("graph",graph),null,2_000_000,Duration.ofSeconds(8));
         var edges=rows(graph.get("edges"));var byId=index(edges);Set<String> highlights=new TreeSet<>();
         for (var finding:rows(rules.get("findings"))) for (Object id:(List<?>)finding.get("evidenceTxIds")) highlights.add((String)id);
+        var repeatDeposit = RepeatCashDeposit.checked(graph);
+        if (repeatDeposit != null)
+            for (Object id : (List<?>) repeatDeposit.get("evidenceTxIds")) highlights.add((String) id);
         if (!byId.keySet().containsAll(highlights) || !graph.get("targetTxId").equals(rules.get("txId")))
             throw new ApiException(502,"rule_identity_mismatch","룰 근거와 조회 거래가 일치하지 않습니다.");
         var paid=new TreeMap<String,BigDecimal>();var received=new TreeMap<String,BigDecimal>();
