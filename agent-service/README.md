@@ -200,7 +200,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 조건 | 경로 | 이유 코드 |
 |---|---|---|
 | 미확인 0개, 의심 2개 이상 | `typology` | `evidence_sufficient` |
-| 미확인 0개, 의심 0개, 정상 2개 이상, LLM 결론 "혐의 없음", 도구 1회 이상 사용 | `close` | `no_suspicion` (근거 사실 ID 기록) |
+| 미확인 0개, 의심 0개, 정상 2개 이상, LLM 결론 "혐의 없음", 도구 1회 이상 사용 | `human_review` | `no_suspicion_requires_review` (근거 사실 ID 기록) |
 | 그 외 결론 | 사람 검토 | `checklist_incomplete`, `checklist_mixed`, `closure_not_confirmed`, `closure_without_investigation` |
 | 같은 도구·인자 반복, 미확인이 2단계 연속 줄지 않음 | 사람 검토 | `repeated_tool_call`, `unconfirmed_not_decreasing` (`no_progress`) |
 | LLM 예산·시간 소진 | 사람 검토 | `llm_budget_exhausted`, `deadline_exceeded` |
@@ -228,7 +228,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 
 - 알림당 LLM 평균 4.0회, 약 $0.004, 평균 17~23초(최대 30초). 결과 파일은 `artifacts/agent-investigation/validation-sample-*.json`이다.
 - **결론: 지금 데이터와 도구로는 조사 단계가 세탁과 정상을 구분해 안전하게 닫지 못한다.** 닫힌 세탁은 STACK·GATHER-SCATTER의 마지막 수취 계좌로, 주변만 보면 정상처럼 보였다. 고객·목적·업종 정보가 없어서 "의심 신호가 없음"이 정상의 증거가 되지 못한다.
-- 현재 코드는 5차 상태라 조사 단계의 종료가 가능하다. 조사 후 처리 방식(전부 사람 검토 / 검토 순서만 조정 / 종료)은 팀 결정을 기다린다. 순서 조정으로 정해지면 종료를 끄고 조사 결과를 우선순위로 바꾼다.
+- 조사 후에는 정상으로 설명되는 알림도 사람 검토로 넘긴다. 검토 순위 평가는 상위 175건을 고정하고, 룰+ML 순위와 체크리스트 의심 항목 수를 우선한 순위를 비교한다. 체크리스트가 없는 거래의 의심 항목 수는 정렬에서 0으로 취급하고 확보 건수를 함께 기록한다. Judge 판정은 초안 품질 지표로 보존한다.
 
 ## 데이터
 

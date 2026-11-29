@@ -21,6 +21,8 @@ from risk_score import HybridRiskScore, sha256_file
 from evaluation_index import SourceIndex
 from threading import local
 
+REVIEW_LIMIT = 175
+
 
 def load_sample(path):
     packet = json.loads(path.read_bytes())
@@ -70,6 +72,8 @@ def evaluate_case(graph_runner, case, alert):
     held = state.get("hold", {})
     budget, judge = state["budget"], state.get("judge", {})
     investigation = state.get("investigation") or {}
+    decisions = investigation.get("decisions", [])
+    checklist = decisions[-1]["checklist"] if decisions else []
     gate_candidate = alert["ruleResult"]["flagged"] and state["gate"]["reasonCode"] != "low_risk_without_facts"
     return {
         "targetTxId": case["targetTxId"], "ruleAlert": alert["ruleResult"]["flagged"],
@@ -81,9 +85,33 @@ def evaluate_case(graph_runner, case, alert):
         "investigatorToolCalls": len(investigation.get("toolCalls", [])),
         "loopReason": state["gate"].get("loop", {}).get("reasonCode"),
         "typology": state.get("typology", {}).get("choice"),
+        "reviewRiskScore": state["profile"]["riskScore"].get("score"),
+        "checklistSuspiciousCount": (sum(row["status"] == "suspicious" for row in checklist) if checklist else None),
         "validatedDraft": state.get("verification", {}).get("valid") is True,
         "judgeStatus": judge.get("status"), "latencyMs": round((perf_counter() - started) * 1000),
     }
+
+
+def review_ranking(cases, rows, limit=REVIEW_LIMIT):
+    """Compare equal-cap review queues; the report Judge is tracked separately."""
+    eligible = [i for i, row in enumerate(rows) if row["needsReview"]]
+    count = min(limit, len(eligible))
+
+    def score_key(i):
+        score = rows[i]["reviewRiskScore"]
+        return -(score if score is not None else -1), digest(rows[i]["targetTxId"])
+
+    def checklist_key(i):
+        suspicious = rows[i]["checklistSuspiciousCount"]
+        return (-(suspicious if suspicious is not None else 0), *score_key(i))
+
+    def scores(key):
+        picked = set(sorted(eligible, key=key)[:count])
+        return summarize(cases, [i in picked for i in range(len(cases))])
+
+    return {"requestedLimit": limit, "queueSize": len(eligible), "reviewCount": count,
+            "checklistsAvailable": sum(rows[i]["checklistSuspiciousCount"] is not None for i in eligible),
+            "ruleMl": scores(score_key), "checklistThenRuleMl": scores(checklist_key)}
 
 
 def unavailable(row):
@@ -110,7 +138,7 @@ def main(client_override=None):
     client = (client_override or LLMClient()) if live else None
     service = Path(__file__).resolve().parent
     implementation = {name: sha256_file(service / name) for name in (
-        "alert_rules.py", "basic_profile.py", "evidence_check.py", "graph_tools.py", "investigation_graph.py",
+        "alert_rules.py", "basic_profile.py", "evaluate_investigation.py", "evidence_check.py", "graph_tools.py", "investigation_graph.py",
         "investigation_steps.py", "investigator.py", "llm_client.py", "risk_score.py",
     )}
     stamp = {"suite": "traceon-investigation-evaluation-v2", "mode": args.mode,
@@ -179,6 +207,7 @@ def main(client_override=None):
         if live:
             methods["fullInvestigation"] = summarize(cases, [row["needsReview"] for row in rows])
         result = {**stamp, "caseCount": len(rows), "methods": methods, "states": dict(Counter(row["status"] for row in rows)),
+                  "reviewRanking": review_ranking(cases, rows),
                   "holdCounts": dict(Counter(row["holdCategory"] for row in rows if row["holdCategory"])),
                   "holdReasons": dict(Counter(row["holdReason"] for row in rows if row["holdReason"])),
                   "validatedDrafts": sum(row["validatedDraft"] for row in rows),

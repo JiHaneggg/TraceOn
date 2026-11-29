@@ -20,6 +20,7 @@ ALERT_FIELDS = {"graph", "ruleResult", "query"}
 RESERVED_LLM_CALLS = 2   # the investigation loop leaves these for typology and the report Judge
 # Why an investigation went to a person instead of finishing automatically (PPT 종료 조건).
 HOLD_CATEGORIES = {
+    "review_required": "사람 검토 대기",
     "evidence_insufficient": "근거 부족",   # facts or documents cannot support a conclusion
     "model_failure": "모델 실패",           # LLM unavailable, invalid or refused output
     "budget_exceeded": "예산 초과",         # LLM calls, iterations, hops or time

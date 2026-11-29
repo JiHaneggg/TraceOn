@@ -151,6 +151,24 @@ class InvestigationGraphTests(unittest.TestCase):
         check_typology_choice({"choice": "cycle", "factIds": ["alert.F2.ruleId"]}, observed, "cycle")
         check_typology_choice({"choice": "uncertain", "factIds": []}, observed, "cycle")
 
+    def test_review_ranking_keeps_the_same_budget_and_respects_the_queue(self):
+        from evaluate_investigation import review_ranking
+
+        cases = [{"expectedLabel": label, "samplingWeight": 1.0} for label in (1, 0, 1)]
+        rows = [
+            {"targetTxId": "a", "needsReview": True, "reviewRiskScore": 10, "checklistSuspiciousCount": 2},
+            {"targetTxId": "b", "needsReview": True, "reviewRiskScore": 50, "checklistSuspiciousCount": None},
+            {"targetTxId": "c", "needsReview": False, "reviewRiskScore": 90, "checklistSuspiciousCount": 5},
+        ]
+
+        result = review_ranking(cases, rows, limit=1)
+        self.assertEqual(result["queueSize"], 2)
+        self.assertEqual(result["checklistsAvailable"], 1)
+        self.assertEqual(result["ruleMl"]["reviewCount"], result["checklistThenRuleMl"]["reviewCount"])
+        self.assertEqual(result["ruleMl"]["sample"]["tp"], 0)
+        self.assertEqual(result["checklistThenRuleMl"]["sample"]["tp"], 1)
+        self.assertEqual(result["checklistThenRuleMl"]["sample"]["fn"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

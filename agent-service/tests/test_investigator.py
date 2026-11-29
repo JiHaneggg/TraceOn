@@ -158,7 +158,7 @@ class LoopDecisionTests(unittest.TestCase):
 
     def test_checklist_outcomes_follow_the_ppt_stop_conditions(self):
         self.assertIsNone(checklist_outcome(checklist(onward_flow=("benign", ["F1"]))))
-        self.assertEqual(checklist_outcome(checklist(**RESOLVED_BENIGN)), "close")
+        self.assertEqual(checklist_outcome(checklist(**RESOLVED_BENIGN)), "benign")
         two = {**RESOLVED_BENIGN, "onward_flow": ("suspicious", ["F1"]), "amount_pattern": ("suspicious", ["F5"])}
         self.assertEqual(checklist_outcome(checklist(**two)), "typology")
         one = {**RESOLVED_BENIGN, "onward_flow": ("suspicious", ["F1"])}
@@ -178,10 +178,10 @@ class LoopDecisionTests(unittest.TestCase):
         continuing = self.decide(step(tool("account_profile", "900:A"), **RESOLVED_BENIGN))
         self.assertEqual(continuing[:2], ("investigate", "continue_investigation"))
 
-    def test_closure_needs_the_model_conclusion_and_at_least_one_tool_call(self):
+    def test_benign_review_evidence_requires_an_investigation_and_model_conclusion(self):
         closing = self.decide(step(tool("account_profile", "900:A")), step(CONCLUDE, "no_suspicion", **RESOLVED_BENIGN))
-        self.assertEqual(closing[:2], ("close", "no_suspicion"))
-        self.assertEqual(closing[2]["closureBasisFactIds"], ["F1", "F2", "F4"])
+        self.assertEqual(closing[:2], ("human_review", "no_suspicion_requires_review"))
+        self.assertEqual(closing[2]["benignBasisFactIds"], ["F1", "F2", "F4"])
         unsure = self.decide(step(tool("account_profile", "900:A")), step(CONCLUDE, "undetermined", **RESOLVED_BENIGN))
         self.assertEqual(unsure[:2], ("human_review", "closure_not_confirmed"))
         hasty = self.decide(step(CONCLUDE, "no_suspicion", **RESOLVED_BENIGN))
@@ -226,7 +226,7 @@ class InvestigationLoopTests(unittest.TestCase):
         self.assertIn("inv.T1.hop1Counterparties", {row["factId"] for row in second["payload"]["facts"]})
         self.assertEqual(second["payload"]["toolHistory"][0]["tool"], "trace_funds")
 
-    def test_normal_explanations_close_the_alert_with_their_facts(self):
+    def test_normal_explanations_keep_the_alert_in_human_review_with_their_facts(self):
         benign = {"onward_flow": ("benign", ["inv.T1.flow.outCount"]),
                   "source_pattern": ("benign", ["inv.T1.flow.topInCounterpartyShare"]),
                   "circularity": ("not_applicable", ["inv.T1.flow.outCount"]),
@@ -234,8 +234,10 @@ class InvestigationLoopTests(unittest.TestCase):
                   "amount_pattern": ("benign", ["inv.T1.amounts.justBelowThresholdCount"])}
         llm = FakeLLM(step(tool("account_profile", "900:SHOP-STORE")), step(CONCLUDE, "no_suspicion", **benign))
         result = self.run_loop("normal_merchant", 0.9, llm)
-        self.assertEqual((result["status"], result["reasonCodes"]), ("closed", ["no_suspicion"]))
-        self.assertEqual(result["gate"]["loop"]["closureBasisFactIds"],
+        self.assertEqual((result["status"], result["reasonCodes"]), ("held", ["no_suspicion_requires_review"]))
+        self.assertEqual(result["hold"]["category"], "review_required")
+        self.assertIs(result["humanReviewRequired"], True)
+        self.assertEqual(result["gate"]["loop"]["benignBasisFactIds"],
                          ["inv.T1.amounts.justBelowThresholdCount", "inv.T1.flow.outCount",
                           "inv.T1.flow.topInCounterpartyShare", "inv.T1.hints"])
 
