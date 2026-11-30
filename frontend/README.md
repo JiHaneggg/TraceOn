@@ -56,3 +56,12 @@ npm test
 검사에는 거래 방향/병렬 송금/금액 정밀도, 표·그래프·근거·사실의 ID 일치, 69→72와 중복 병합, 이전 초안의 사실·인용·재검사·다운로드 차단, 저장 후 서비스 재생성과 복원, 모든 보관 인용의 본문 위치, 손상 저장본 거부, API 프록시와 오류 시 예시 대체 금지를 포함합니다. 브라우저 점검 기록은 [화면 검증](docs/frontend-verification.md)에 있습니다.
 
 예시 생성기는 기존 아카이브를 읽기 전용으로 열고 프론트 예시 파일을 만듭니다. API 모드와 생성된 예시의 재생에는 Node.js를 사용합니다.
+
+## 대기·오류·검토 상태 표시
+
+- `static/api.mjs`: 모든 화면이 쓰는 fetch 래퍼(40초 타임아웃, `timeout`/`network`/`bad_response`/서버 `error` 코드로 통일).
+- `static/status.mjs`: 오류 분류(`classifyError`), 검토 배지(`reviewBadge`), Judge 어댑터(`judgeStage`), 단계 표시(`pipelineStages`). 화면 없이 테스트 가능한 순수 함수.
+- Spring(`snapshot_expired`, `*_busy`, `upstream_unavailable`)과 Python 뷰어(`review_expired`, `graph_superseded` …) 코드를 모두 처리한다.
+- Judge 응답 필드는 아직 확정 전이라 `judgeStage()` 한 곳만 `docs/agent-review-workflow.md` 기준(`judge.status`, `judge.verificationScore`)으로 읽는다. 필드가 없으면 "미연동"으로 표시한다.
+- 사람 승인/반려 버튼은 백엔드 API가 없어 만들지 않았다. "사람 검토 대기"만 표시한다.
+- 시연용: `node server.mjs --simulate slow|expired|busy|down|badjson` 으로 `/api/graph`, `/api/review/prepare`에 대기·오류를 재현한다.
