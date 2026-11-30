@@ -6,7 +6,15 @@ import {fileURLToPath} from 'node:url';
 import {createDemoApi,ApiError} from './mock-api.mjs';
 
 const root=fileURLToPath(new URL('.',import.meta.url));
-export async function frontendServer({api=null,historyFile=resolve(root,'.local/history.json')}={}){
+// --simulate 시연용: 대기·오류 화면을 백엔드 없이 확인한다. 그래프(/api/graph)와 초안 준비(/api/review/prepare)에만 적용된다.
+const SIMULATIONS={
+  slow:[200,null,12000],expired:[409,{error:'snapshot_expired',message:'조회 결과가 만료되었습니다. 거래를 다시 조회해 주세요.'}],
+  busy:[429,{error:'review_busy',message:'다른 근거 조회가 진행 중입니다. 잠시 후 다시 시도해 주세요.'}],
+  down:[503,{error:'upstream_unavailable',message:'조회 서비스를 확인하지 못했습니다.'}],
+  badjson:[502,'<html>Bad Gateway</html>']
+};
+export async function frontendServer({api=null,historyFile=resolve(root,'.local/history.json'),simulate=null}={}){
+  if(simulate&&!SIMULATIONS[simulate])throw Error('--simulate must be one of: '+Object.keys(SIMULATIONS).join(', '));
   const upstream=api?new URL(api):null;
   if(upstream&&(!['http:','https:'].includes(upstream.protocol)||upstream.username||upstream.password||upstream.search||upstream.hash||upstream.pathname!=='/'))throw Error('API must be an HTTP(S) origin without credentials');
   const mock=upstream?null:await createDemoApi({historyFile});
@@ -26,6 +34,11 @@ export async function frontendServer({api=null,historyFile=resolve(root,'.local/
         if(!['GET','POST'].includes(req.method))return send(405,{error:'method_not_allowed'});
         let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>2048)return send(413,{error:'body_size'});}
         if(req.method==='POST'&&!req.headers['content-type']?.startsWith('application/json'))return send(400,{error:'invalid_body'});
+        if(simulate&&['/api/graph','/api/review/prepare'].includes(url.pathname)){
+          const [status,body,delay]=SIMULATIONS[simulate];
+          if(delay)await new Promise(done=>setTimeout(done,delay));
+          if(status!==200)return typeof body==='string'?send(status,body,'text/html'):send(status,body);
+        }
         if(upstream){
           try{
             const response=await fetch(new URL(url.pathname+url.search,upstream),{method:req.method,headers:raw?{'Content-Type':'application/json'}:{},body:raw||undefined,signal:AbortSignal.timeout(35000),redirect:'error'});
@@ -50,6 +63,6 @@ export async function frontendServer({api=null,historyFile=resolve(root,'.local/
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const value=flag=>{const i=process.argv.indexOf(flag);return i<0?null:process.argv[i+1];};
   const port=Number(value('--port')||4173);if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid port');
-  const api=value('--api'),server=await frontendServer({api,historyFile:value('--history-file')||undefined});
+  const api=value('--api'),server=await frontendServer({api,historyFile:value('--history-file')||undefined,simulate:value('--simulate')});
   server.listen(port,'127.0.0.1',()=>console.log(`TraceOn frontend: http://127.0.0.1:${port} (${api?'API proxy':'fixed synthetic fixtures'})`));
 }
