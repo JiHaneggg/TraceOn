@@ -1,0 +1,100 @@
+"""Checklist and typology hypothesis as Judge items, on top of the rag-service Judge input.
+
+rag-service keeps its input builder, prompt, schema and verdict rules; this module only adds
+items, the recomputed facts and transactions behind them, and the hypothesis's document
+passages. One model call still covers the draft and the section. Checklist items that are
+not applicable or unconfirmed are not judged.
+"""
+from __future__ import annotations
+
+from agent_judge import review_item, summarize_judgments
+from evidence_lookup import EvidenceError
+from investigation_section import fact_label
+from llm_client import LLMOutputError
+
+FACT_TRANSACTIONS = 12   # transactions shown per fact, out of those the fact recorded
+PREFIXES = ("investigation:", "typology:")
+NOTE = ("investigation은 조사 에이전트의 체크리스트와 유형 가설이다. inv., profile., alert.로 시작하는 사실의 값과 근거 거래는 "
+        "같은 그래프와 도구 호출 기록으로 코드가 다시 계산해 일치를 확인했다. 사실마다 거래는 최대 12건만 싣고, 사실에 기록된 "
+        "거래 수를 evidenceTxCount에 적었다. evidenceTxCountIsMinimum이 true인 사실은 기록 상한에 걸려 실제 거래가 그보다 많다. "
+        "거래 수의 차이를 값의 모순으로 보지 않는다. investigation:과 typology: 항목은 그 항목의 factIds와 chunkIds를 근거로 검토한다. "
+        "조회 범위에서 확인되지 않았다는 문장은 조회 범위 안의 사실로만 검토하고 범위 밖의 부재를 요구하지 않는다.")
+
+
+def is_section_item(item_id):
+    return item_id.startswith(PREFIXES)
+
+
+def section_items(section):
+    """Judgements the models made: suspicious or benign checklist items and the hypothesis."""
+    items = []
+    for line in section["lines"]:
+        if line["kind"] == "interpretation" and line["status"] in {"suspicious", "benign"}:
+            items.append({**review_item("investigation:" + line["itemId"], "claim_support", line["text"]),
+                          "factIds": line["factIds"]})
+        elif line["kind"] == "hypothesis":
+            items.append({**review_item("typology:" + line["choice"], "claim_support", line["text"]),
+                          "factIds": line["factIds"], "chunkIds": line["chunkIds"]})
+    return items
+
+
+def extend_judge_input(payload, section, citations, edges):
+    """Raises when an ID would be ambiguous or a hypothesis passage has no checked original."""
+    items = section_items(section)
+    if not items:
+        return payload
+    edges = {edge["txId"]: edge for edge in [*edges, *section["expandedTransactions"]]}
+    wanted = {fact for item in items for fact in item["factIds"]}
+    rows = [row for row in section["evidence"] if row["factId"] in wanted]
+    if wanted & {row["factId"] for row in payload["facts"]}:
+        raise ValueError("Investigation fact IDs must not collide with report fact IDs")
+    shown = list(dict.fromkeys(tx for row in rows for tx in row["evidenceTxIds"][:FACT_TRANSACTIONS]))
+    present = {tx["txId"] for tx in payload["transactions"]}
+    sources = {row["chunkId"]: row for row in payload["sources"]}
+    for resolved in citations:
+        citation = resolved["citation"]
+        if resolved["sourceVerification"]["status"] != "snapshot_checked":
+            raise EvidenceError(409, "source_snapshot_unverified", "Original citation snapshots are required before Judge")
+        sources.setdefault(citation["chunkId"], {
+            **{key: citation[key] for key in ("chunkId", "documentId", "title", "jurisdiction", "sourceKind",
+                                              "sourceSha256")},
+            "originalSection": resolved["section"]["text"], "highlight": resolved["section"]["highlight"]})
+    return {**payload,
+            "items": payload["items"] + items,
+            "facts": payload["facts"] + [
+                {"factId": row["factId"], "meaning": fact_label(row["factId"]), "value": row["value"],
+                 "evidenceTxIds": row["evidenceTxIds"][:FACT_TRANSACTIONS],
+                 "evidenceTxCount": len(row["evidenceTxIds"]),
+                 **({"evidenceTxCountIsMinimum": True} if row.get("evidenceTruncated") else {})} for row in rows],
+            "transactions": payload["transactions"] + [edges[tx] for tx in shown if tx not in present],
+            "sources": list(sources.values()),
+            "investigation": {"note": NOTE, "section": section["markdown"], "sectionSha256": section["sectionSha256"]}}
+
+
+def check_section_items(payload, answer):
+    """A verdict on a section item must rest on that item's own evidence, not on some other ID."""
+    own = {item["itemId"]: item for item in payload["items"] if is_section_item(item["itemId"])}
+    for row in answer["items"]:
+        item = own.get(row["itemId"])
+        if item is None or row["verdict"] == "insufficient":
+            continue
+        if not set(row["factIds"]) & set(item["factIds"]):
+            raise LLMOutputError("section_fact_not_cited")
+        if item.get("chunkIds") and not set(row["chunkIds"]) & set(item["chunkIds"]):
+            raise LLMOutputError("hypothesis_document_not_cited")
+
+
+def part_verdicts(items):
+    """Status of the draft's own items and of the investigation section, kept apart."""
+    parts = {"draft": [row for row in items if not is_section_item(row["itemId"])],
+             "investigation": [row for row in items if is_section_item(row["itemId"])]}
+    return {name: {key: value for key, value in summarize_judgments(rows).items() if key != "items"}
+            for name, rows in parts.items() if rows}
+
+
+def with_transactions(items, payload, section):
+    """Transaction IDs behind each judged item: all that the facts recorded, not only the shown sample."""
+    facts = {row["factId"]: row["evidenceTxIds"] for row in payload["facts"]}
+    facts.update({row["factId"]: row["evidenceTxIds"] for row in section["evidence"]})
+    return [{**item, "evidenceTxIds": sorted({tx for fact in item["factIds"] for tx in facts[fact]})}
+            for item in items]

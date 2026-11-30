@@ -41,8 +41,11 @@ class InvestigationState(TypedDict, total=False):
     context: dict        # rag-service evidence context used by typology and the draft
     typology: dict
     report: dict
+    investigationSection: dict   # checklist and typology hypothesis with their evidence IDs, next to the draft
     verification: dict
+    sectionVerification: dict
     judge: dict
+    reviewPacket: dict   # what a person receives, if the run reached human_review
     humanReviewRequired: bool
     readyForSubmission: bool
     hold: dict           # why the run went to human review: category, node, reasonCode

@@ -27,7 +27,7 @@ from alert_context import alert_context
 from basic_profile import make_basic_profile
 from evidence_check import make_evidence_check
 from investigation_state import InvestigationState, initial_state
-from investigation_steps import human_review, make_report_judge, make_typology, make_verifier, make_writer
+from investigation_steps import make_human_review, make_report_judge, make_typology, make_verifier, make_writer
 from investigator import make_graph_tools, make_investigator
 
 RECURSION_LIMIT = 25
@@ -81,7 +81,7 @@ def build_graph(similarity_source=None, *, risk_source=None, gate_config=None, l
 
     builder.add_node("investigator", make_investigator(llm_client))
     builder.add_node("graph_tools", make_graph_tools(graph_source))
-    builder.add_node("human_review", human_review)
+    builder.add_node("human_review", make_human_review(call_tool))
     classify = "typology" if call_tool is not None else END
     builder.add_conditional_edges("evidence_check", after_check, {
         "stop": END, "human_review": "human_review", "investigate": "investigator",
