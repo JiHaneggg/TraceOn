@@ -249,8 +249,29 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 
 **아직 연결되지 않은 것**
 - 시연 화면과 저장본은 Spring → rag-service Judge(`/v1/rag/reports/judge`) 경로를 쓴다. 조사 항목은 agent-service의 `report_judge`에만 들어가므로 **화면, 화면의 Judge 판정, 저장본에는 나오지 않는다.** 검토 묶음을 읽는 백엔드·프론트 코드도 아직 없다.
-- 백엔드는 Spring이 준비한 검증된 초안(`reviewId`)이 있어야 결정을 저장하고, 저장 요청에 `packetSha256` 자리가 없다. 저장된 결정이 어느 검토 묶음을 보고 내려졌는지 아직 잇지 못한다.
+- 백엔드는 Spring이 준비한 검증된 초안(`reviewId`)이 있어야 결정을 저장하고, 저장 요청에 `packetSha256` 자리가 없다. 묶음을 파일로 남기는 쪽(`run_packet.py`, 아래)은 만들었고, 그 파일을 읽어 저장본에 잇는 쪽은 백엔드 작업이다(2026-12-01 협의 중).
 - 게이트가 닫은 알림도 묶음을 보관하기로 했지만(검토 큐에는 올리지 않음) 구현하지 않았다.
+
+### 검토 묶음 파일 (`run_packet.py`)
+
+백엔드의 조회 결과 하나를 조사하고 검토 묶음을 `data/agent-packets/<packetSha256>.json`에 저장한다(Git 제외).
+
+```powershell
+# 실행 중인 백엔드에서 (127.0.0.1만, 모델 호출 없음)
+.venv\Scripts\python -B agent-service/run_packet.py --base-url http://127.0.0.1:18087 --tx-id TX-000619283 --expand-account <계좌> --corpus data/rag/index.json
+# 저장해 둔 /api/graph 또는 /api/graph/expand 응답으로, 실제 모델 호출(유료)
+.venv\Scripts\python -B agent-service/run_packet.py --snapshot graph.json --corpus data/rag/index.json --mode openai --env-file .env
+```
+
+- **입력**: 응답의 `graph`와 `ruleResult`를 바꾸지 않고 쓴다. 묶음의 `identity`에 있는 `graphSha256`, `ruleResultSha256`, `targetTxId`가 그 조회 결과와 다르면 저장하지 않는다. `identity.snapshotId`는 에이전트의 ID이며 Spring의 snapshotId가 아니다.
+- **추가 조회를 하면 그래프가 바뀐다.** 사람이 결정할 화면과 같은 조회 결과로 조사해야 해시가 맞는다. `--expand-account`는 주어진 순서대로 추가 조회한 뒤의 그래프를 쓴다.
+- **룰**: 백엔드의 룰 결과를 그대로 쓴다. 백엔드는 기본 설정(24시간)이고 이 문서의 평가는 V2(7일)이므로, V2에서는 알림인 거래가 여기서는 룰 미탐지로 닫힐 수 있다.
+- **해시**: 파일에는 `packetSha256`이 없고, 파일 이름이 **파일 바이트의 SHA-256**이다. 읽는 쪽은 바이트를 해시한다. 파싱 후 다시 직렬화하면 Java에서는 0.001 미만 소수(`9.36E-4`)와 제어 문자(`\u001F`)의 표기가 달라 해시가 어긋난다. 파일은 1MB까지이고, 임시 파일에 쓴 뒤 이름을 바꿔 쓰다 만 파일이 보이지 않는다.
+- **RAG 버전**: 백엔드와 같은 rag-service로 실행해야 한다. 이 브랜치(`546f982` 기반)의 rag-service는 근거 정책 v2로 만든 색인을 거부한다(`corpus_unreadable`). 공통 시연은 `codex/common-review-demo`와 합친 트리에서 실행한다.
+- **위험 점수**: 응답의 `hybridScore`를 대상·시각·그래프 해시가 모두 같을 때만 쓴다. 점수가 높고 세탁 신호가 있으면 게이트가 `fast_track`으로 보내 **조사와 체크리스트가 없다**. 체크리스트를 보려면 `--score none`으로 실행한다.
+- **모델**: 기본은 `offline`(호출 0회, `llm_not_configured` 보류 묶음)이다. `openai`에서만 호출하고, 키가 들어간 묶음은 저장하지 않는다.
+- **계좌 추가 조회 도구**(`expand_account`)는 원본 저장소를 붙이지 않아 거래를 더하지 않는다.
+- **종료 코드**: 0 저장함 / 2 입력·색인·저장 오류 / 3 입력 반려나 게이트 종료라 묶음이 없음.
 
 **실모델 실행** (V2 검증 구간, 교차검증 위험 점수, 원본 색인 확장):
 

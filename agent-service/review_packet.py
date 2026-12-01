@@ -2,8 +2,8 @@
 
 Built for runs that get there: judged or verified drafts, rejected drafts, holds at any node
 and "no suspicion found". Runs that end earlier (rejected input, gate closure) have none.
-The backend stores the decision itself (approved, revision_requested, rejected). Its save
-request has no field for packetSha256 yet, so a stored decision does not name its packet.
+The backend stores the decision itself (approved, revision_requested, rejected). packet_files
+writes the packet for the backend to read; packetSha256 is the hash of those bytes.
 """
 from __future__ import annotations
 
