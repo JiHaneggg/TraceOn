@@ -100,8 +100,9 @@ def rule_score(graph, config):
 
 def summarize(cases, chosen):
     metrics = detector.metrics(cases, [i in chosen for i in range(len(cases))])
-    return {'reviewCount': metrics['reviewCount'], 'recall': metrics['weighted']['recall'],
-            'falsePositiveRate': metrics['weighted']['falsePositiveRate'], **metrics['sample']}
+    sample = metrics['sample']
+    return {**sample, 'sampleRecall': sample['recall'], 'reviewCount': metrics['reviewCount'],
+            'recall': metrics['weighted']['recall'], 'falsePositiveRate': metrics['weighted']['falsePositiveRate']}
 
 
 def main():
