@@ -108,3 +108,13 @@ test('pipeline detail lines appear only with real counts',()=>{
   const running=Object.fromEntries(pipelineStages({graph:true,pending:true,counts}).map(s=>[s.key,s.detail]));
   assert.equal(running.evidence,'');assert.equal(running.check,'');
 });
+
+test('human review stage shows a decision saved with an investigation packet but no draft',()=>{
+  const row=input=>pipelineStages(input).find(stage=>stage.key==='human');
+  const base={graph:true,archive:true,humanReview:{decision:'rejected',note:'정상'}};
+  assert.equal(row(base).state,'idle');                                   // 초안도 묶음도 없으면 그대로
+  const withPacket=row({...base,hasPacket:true});
+  assert.equal(withPacket.state,'rejected');assert.equal(withPacket.detail,'반려(조사 결과 기준)');
+  assert.equal(row({...base,hasPacket:true,humanReview:{decision:'revision_requested',note:'x'}}).state,'held');
+  assert.equal(row({graph:true,archive:true,result:okResult(),humanReview:{decision:'rejected',note:'x'}}).detail,'초안 반려'); // 초안이 있으면 기존 문구
+});

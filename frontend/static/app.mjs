@@ -4,6 +4,7 @@ import {buildFlow,displayedFindings,primaryFinding,sourceSeconds} from './flow.m
 import {ReviewPanel} from './review.mjs';
 import {assertExpandedPayload,expandableAccounts} from './expansion-format.mjs';
 import {HistoryPanel} from './history.mjs';
+import {PacketPanel} from './packet.mjs';
 import {assertArchive,archiveNotice} from './history-format.mjs';
 import {assertGraphPayload} from './contract.mjs';
 import {runtime,isFixture} from './runtime.mjs';
@@ -13,7 +14,7 @@ import {classifyError} from './status.mjs';
 const $=id=>document.getElementById(id);
 function element(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=String(text);return node;}
 const state={cases:[],payload:null,selectedId:null,selectedKind:'transaction',selectedKey:null,mode:'evidence',finding:null,flow:null,page:0,request:0,controller:null,expanding:false,expansionInvalid:false,expansionError:''};
-let graph,review,historyPanel;
+let graph,review,historyPanel,packetPanel;
 
 function connection(ok){$('connection').className='connection '+(ok?'connected':'failed');$('connection').querySelector('span').textContent=ok?(isFixture()?'예시 데이터 · 백엔드 미연결':'API 응답 연결됨'):'조회 확인 필요';}
 let waitTimer=null;
@@ -156,7 +157,7 @@ async function openHistory(id){
     for(const name of ['hops','days'])$(name).disabled=true;
     $('target-id').textContent=state.selectedId;$('target-flow').textContent=`${accountShort(p.target.fromAccountKey)} → ${accountShort(p.target.toAccountKey)}`;$('target-amount').textContent=amountText(p.target.amountPaid,p.target.paymentCurrency);$('mobile-cases').value=state.selectedId;renderCases();
     renderMetrics();updateModes();graph.setData(p,state.mode,state.finding);$('labels').setAttribute('aria-pressed',String(graph.labels));renderFlow();renderFindings();renderTable();renderExpansion();updateNotice();selectItem('transaction',state.selectedId,false);
-    review.setArchived(p,result.review,result.history);hideOverlay();$('export').disabled=false;
+    review.setArchived(p,result.review,result.history);packetPanel.setArchived(result.agentPacket,result.history.hasReview);hideOverlay();$('export').disabled=false;
     $('history-view').hidden=false;$('history-view-text').textContent=archiveNotice(result.history);$('query-time').textContent=archiveNotice(result.history);
     $('connection').className='connection';$('connection').querySelector('span').textContent='저장본 보기 · DB 미조회';historyPanel.sync();
     $('workspace-source-label').textContent='저장 당시 결과 · 현재 자료 미조회';
@@ -343,9 +344,11 @@ async function initialize(){
   start.addEventListener('click',()=>{$('hops').value='2';$('days').value='7';$('only-evidence').checked=false;loadTransaction('TX-000619283');});
   try{graph=new RelationshipGraph($('graph'),selectItem,counts=>{$('visible-count').textContent=`표시 ${counts.accounts}계좌 · ${counts.transactions}거래`;});}
   catch(error){overlay('그래프를 표시할 수 없습니다',error.message,true);return;}
-  review=new ReviewPanel(txId=>{selectItem('transaction',txId);$('flow-summary').scrollIntoView({behavior:'smooth',block:'start'});},()=>loadTransaction(state.selectedId),()=>historyPanel?.sync());
-  historyPanel=new HistoryPanel(()=>({payload:state.payload,reviewId:review.result?.reviewId||null,
-    canRecord:!isFixture()&&review.result?.verification?.valid===true,busy:state.expanding||state.expansionInvalid||review.pending}),openHistory);
+  review=new ReviewPanel(txId=>{selectItem('transaction',txId);$('flow-summary').scrollIntoView({behavior:'smooth',block:'start'});},()=>loadTransaction(state.selectedId),()=>{packetPanel?.sync(state.payload,review?.result?.reviewId||null,!!state.payload?.history);historyPanel?.sync();});
+  packetPanel=new PacketPanel(()=>historyPanel?.sync());
+  historyPanel=new HistoryPanel(()=>({payload:state.payload,reviewId:review.result?.reviewId||null,packet:packetPanel.info(),
+    // 초안이 있으면 초안 검증 통과가 조건, 초안이 없으면 연결 검사를 통과한 조사 묶음이 있을 때만 사람 결정을 저장한다.
+    canRecord:!isFixture()&&(review.result?review.result.verification?.valid===true:packetPanel.info().usable),busy:state.expanding||state.expansionInvalid||review.pending}),openHistory);
   $('history-live').addEventListener('click',()=>loadTransaction(state.selectedId));
   $('help-open').addEventListener('click',()=>$('help-dialog').showModal());$('help-close').addEventListener('click',()=>$('help-dialog').close());
   $('case-search').addEventListener('input',renderCases);$('mobile-cases').addEventListener('change',event=>loadTransaction(event.target.value));

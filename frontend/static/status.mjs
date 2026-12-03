@@ -59,13 +59,15 @@ export function judgeStage(result, {pendingJudge = false} = {}) {
 // 사람 검토(저장 시 기록): approved / revision_requested / rejected
 const HUMAN = {approved: {state: 'done', note: '초안 승인'}, revision_requested: {state: 'held', note: '수정 요청'}, rejected: {state: 'rejected', note: '초안 반려'}};
 
+const HUMAN_NO_DRAFT = {approved: '승인', revision_requested: '수정 요청', rejected: '반려(조사 결과 기준)'};
+
 export const STATE_TEXT = {idle: '대기', running: '진행 중', done: '완료', held: '보류', rejected: '미통과', failed: '실패', na: '연동 전', waiting: '대기'};
 export const STATE_MARK = {idle: '○', running: '', done: '✓', held: '!', rejected: '✕', failed: '!', na: '–', waiting: '◷'};
 
 // Five-step chain shown above the draft: graph → evidence/draft → automatic check → Judge → human review.
 // Evidence preparation and the automatic check are one server request, so while it runs both show "진행 중".
 // counts: {facts, citations, checksPassed, checksTotal, graphEdges} — 화면이 응답에서 센 값. 없으면 설명 줄을 생략한다.
-export function pipelineStages({graph = false, archive = false, pending = false, pendingJudge = false, judgeFailed = false, failed = false, result = null, counts = {}, humanReview = null} = {}) {
+export function pipelineStages({graph = false, archive = false, pending = false, pendingJudge = false, judgeFailed = false, failed = false, result = null, counts = {}, humanReview = null, hasPacket = false} = {}) {
   let evidence = 'idle', check = 'idle', human = 'idle';
   let judge = judgeStage(result, {pendingJudge});
   if (pending) { evidence = 'running'; check = 'running'; }
@@ -78,15 +80,18 @@ export function pipelineStages({graph = false, archive = false, pending = false,
   }
   if (!result) judge = {state: 'na', note: pending ? '대기' : '미연동'};
   else if (judgeFailed && !result.judge) judge = {state: 'failed', note: '판정 실패 · 다시 실행'};
-  const reviewed = humanReview && Object.hasOwn(HUMAN, humanReview.decision) ? HUMAN[humanReview.decision] : null;
-  if (reviewed && result) human = reviewed.state;
+  // 초안 없이 조사 묶음만 저장한 결정도 사람 검토 단계에 보여 준다(문구는 '초안' 없이).
+  const decided = Boolean(result) || hasPacket;
+  const reviewed = humanReview && Object.hasOwn(HUMAN, humanReview.decision)
+    ? (result ? HUMAN[humanReview.decision] : {...HUMAN[humanReview.decision], note: HUMAN_NO_DRAFT[humanReview.decision]}) : null;
+  if (reviewed && decided) human = reviewed.state;
   const n = value => Number.isFinite(value) ? value : null;
   const detail = {
     graph: graph && n(counts.graphEdges) !== null ? `거래 ${counts.graphEdges}건 확인` : '',
     evidence: evidence === 'done' && n(counts.facts) !== null ? `사실 ${counts.facts}건 · 인용 ${n(counts.citations) ?? 0}개` : '',
     check: check !== 'idle' && check !== 'running' && n(counts.checksTotal) ? `${counts.checksPassed}/${counts.checksTotal}개 검사 일치` : '',
     judge: '',
-    human: reviewed && result ? reviewed.note : human === 'waiting' ? '제출용 최종본 아님' : ''
+    human: reviewed && decided ? reviewed.note : human === 'waiting' ? '제출용 최종본 아님' : ''
   };
   const row = (key, label, state) => ({key, label, state, text: STATE_TEXT[state], detail: detail[key]});
   return [
