@@ -86,6 +86,37 @@ class ValidatorTests(unittest.TestCase):
         self.validate(step(CONCLUDE, "suspicious", counterparty_role=(
             "suspicious", ["inv.T1.hints", "inv.T1.forwarding.passThroughRatio"])))
 
+    def test_the_cited_value_must_show_the_suspicion(self):
+        def check(item, fact, value, status="suspicious", source="graph_tools", others=()):
+            rows = [{"factId": fact, "value": value, "source": source}, *others]
+            validate = make_validator([row["factId"] for row in rows], ["900:A"], final=False,
+                                      facts={row["factId"]: row for row in rows})
+            conclusion = "suspicious" if status == "suspicious" else "undetermined"
+            validate(step(CONCLUDE, conclusion, **{item: (status, [fact])}))
+
+        cycle_rule = {"factId": "alert.F1.ruleId", "value": "CYCLE", "source": "alert_context"}
+        fan_in_rule = {**cycle_rule, "value": "FAN_IN"}
+        for item, fact, value in (
+                ("circularity", "inv.T1.cycleCount", 0), ("onward_flow", "inv.T1.hop2Transactions", 0),
+                ("onward_flow", "inv.T1.continuedShare", "0.0000"), ("onward_flow", "inv.T1.forwardedShare.Euro", "0"),
+                ("source_pattern", "profile.receiver.flow.inCounterparties", 1),
+                ("source_pattern", "inv.T1.hop1Counterparties", 1),
+                ("source_pattern", "profile.receiver.timing.maxTxInBurstWindow", 1),
+                ("amount_pattern", "profile.receiver.amounts.justBelowThresholdCount", 0),
+                ("amount_pattern", "profile.receiver.amounts.similarAmountCounterparties", 1)):
+            with self.subTest(item=item, fact=fact):
+                with self.assertRaisesRegex(LLMOutputError, "suspicion_contradicted_by_value"):
+                    check(item, fact, value)
+        check("circularity", "inv.T1.cycleCount", 1)
+        check("onward_flow", "profile.receiver.forwarding.passThroughDelaySeconds", 0)   # at once is not "none"
+        check("source_pattern", "profile.receiver.flow.inCounterparties", 2)
+        for status in ("benign", "not_applicable"):
+            with self.assertRaisesRegex(LLMOutputError, "known_cycle_denied"):
+                check("circularity", "inv.T1.cycleCount", 2, status)
+            with self.assertRaisesRegex(LLMOutputError, "known_cycle_denied"):
+                check("circularity", "inv.T1.cycleCount", 0, status, others=[cycle_rule])
+            check("circularity", "inv.T1.cycleCount", 0, status, others=[fan_in_rule])
+
     def test_checked_status_must_cite_a_fact(self):
         self.assert_rejects(step(CONCLUDE, "undetermined", circularity=("benign", [])), "status_without_fact")
         self.assert_rejects(step(CONCLUDE, "undetermined", circularity=("benign", ["F9"])), "invalid_fact_reference")

@@ -8,7 +8,8 @@ PPT Slide 8 2x2, with the team's rule+ML risk score in the similarity slot
     risk low  & signal facts  -> investigate  (possible new type)
     risk low  & no facts      -> close        (false-positive closure, no LLM call)
 
-Safety rules: an alert the trigger rule did not flag is closed as "not an alert";
+Safety rules: an alert the trigger rule did not flag is closed as "not an alert"
+unless a verified auxiliary review signal put it here, which is never closed;
 without a risk score the gate never closes (facts -> investigate, none ->
 human review as evidence_insufficient); a route that needs an LLM call goes to
 human review as budget_exceeded when the LLM calls or the alert's time budget are
@@ -123,9 +124,15 @@ def decide(context, profile, budget, config, now=None):
     risk = profile["riskScore"]
     details = {"signalHints": [hint["hintId"] + ":" + hint["kind"] for hint in signals],
                "riskStatus": risk["status"], "riskScore": risk.get("score"), "riskCut": config["riskCut"]}
+    # An auxiliary candidate is in front of a person because the rules missed it: investigate, never close.
+    auxiliary = [signal["signalId"] for signal in context.get("reviewSignals", [])]
+    if auxiliary:
+        details["reviewSignals"] = auxiliary
     if not context["flagged"]:
-        return "close", "rule_not_flagged", details
-    if risk["status"] != "computed":
+        if not auxiliary:
+            return "close", "rule_not_flagged", details
+        route, reason = "investigate", "auxiliary_review_signal"
+    elif risk["status"] != "computed":
         route, reason = ("investigate", "risk_unavailable_with_facts") if signals else \
                         ("human_review", "risk_unavailable_without_facts")
     else:
@@ -135,6 +142,8 @@ def decide(context, profile, budget, config, now=None):
                          (True, False): ("investigate", "high_risk_without_facts"),
                          (False, True): ("investigate", "low_risk_with_facts"),
                          (False, False): ("close", "low_risk_without_facts")}[(high, bool(signals))]
+        if route == "close" and auxiliary:
+            route, reason = "investigate", "auxiliary_review_signal"
         if route == "close" and context.get("scope", {}).get("subgraphTruncated") is True:
             return "human_review", "truncated_graph_without_confirmation", details
     if route in LLM_ROUTES and budget["llmCalls"] >= budget["maxLlmCalls"]:

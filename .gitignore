@@ -63,6 +63,8 @@ data/evaluation/
 data/embeddings/
 artifacts/
 data/rag/
+data/agent-packets/
+data/agent-closures/
 data/history/
 frontend/fixtures/
 frontend/.local/

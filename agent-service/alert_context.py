@@ -9,6 +9,7 @@ from __future__ import annotations
 import _paths  # noqa: F401  (rule-service, rag-service on sys.path)
 from alert_rules import rule_config_id
 from corpus import canonical, digest
+from review_signals import repeat_cash_deposit
 from rules import RuleConfig, check_no_truth, score
 
 NODE = "alert_context"
@@ -29,6 +30,10 @@ def alert_context(state):
         return _reject("invalid_alert_input", str(error))
     if checked != rule_result:
         return _reject("rule_result_mismatch")
+    try:
+        signal = repeat_cash_deposit(graph)
+    except (ValueError, KeyError, TypeError) as error:
+        return _reject("review_signal_mismatch", str(error))
 
     edges = {edge["txId"]: edge for edge in graph["edges"]}
     target = edges[graph["targetTxId"]]
@@ -37,6 +42,9 @@ def alert_context(state):
                  "facts": finding["facts"]}
                 for number, finding in enumerate(checked["findings"], 1)]
     evidence = _evidence(target, checked, findings)
+    if signal:
+        evidence += [_fact(f"alert.signal.{signal['signalId']}.{key}", signal[key], signal["evidenceTxIds"])
+                     for key in ("transactionCount", "firstTimestamp", "lastTimestamp")]
     meta = graph.get("meta", {})
     pinned = {"graph": graph, "ruleResult": rule_result}
     if "query" in alert:
@@ -52,6 +60,8 @@ def alert_context(state):
         "threshold": checked["config"]["threshold"], "ruleConfigId": rule_config_id(checked),
         "ruleIds": sorted({finding["ruleId"] for finding in findings}),
         "findings": findings,
+        # Why a transaction the rules did not flag is still in front of a person.
+        "reviewSignals": [signal] if signal else [],
         "scope": {"windowStart": graph.get("windowStart"), "asOf": graph["asOf"],
                   "hops": meta.get("hops"), "subgraphTruncated": meta.get("truncated"),
                   "sourceGraphComplete": meta.get("sourceGraphComplete"),

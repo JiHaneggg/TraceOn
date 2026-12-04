@@ -9,6 +9,8 @@ typology or hold. The LLM never computes; it chooses where to look and judges.
 """
 from __future__ import annotations
 
+from decimal import Decimal
+
 from graph_tools import (ARGUMENT_FIELDS, DIRECTIONS, NODE as TOOLS_NODE, TOOL_SPECS, WINDOW_HOURS,
                          NoExpansionSource, candidate_accounts, execute, tool_arguments)
 from investigation_state import RESERVED_LLM_CALLS, charge_llm, hold, llm_hold, remaining_llm_calls
@@ -39,6 +41,15 @@ SUSPICION_EVIDENCE = {
     "amount_pattern": ("amounts.justBelowThresholdCount", "amounts.similarAmountCounterparties",
                        "amounts.largestSimilarAmountGroup"),
 }
+# The value has to show it too: a cycle count of 0 or a single counterparty says the opposite of the
+# suspicion it would be cited for. Logical minimums, not tuned cuts; elapsed seconds may be 0.
+SUSPICION_MINIMUM = {
+    "flow.inCounterparties": "2", "flow.outCounterparties": "2", "hop1Counterparties": "2", "hop2Counterparties": "2",
+    "timing.maxTxInBurstWindow": "2", "amounts.similarAmountCounterparties": "2",
+    "amounts.largestSimilarAmountGroup": "2", "amounts.justBelowThresholdCount": "1", "cycleCount": "1",
+    "hop2Transactions": "1", "continuedShare": "0.0001", "forwardedShare.": "0.0001",
+    "forwarding.passThroughRatio": "0.0001",
+}
 STATUSES = ("unconfirmed", "suspicious", "benign", "not_applicable")
 CONCLUSIONS = ("suspicious", "no_suspicion", "undetermined")
 PROMPT = (
@@ -60,7 +71,9 @@ PROMPT = (
     "후속 이체가 없거나 일부만 나가면 benign. 빠른 출금 한 건만으로 정하지 않는다.\n"
     "- source_pattern: 서로 다른 여러 계좌(대략 5개 이상)에서 짧은 기간에 모이거나 받은 돈을 여러 계좌로 쪼개 보내면 suspicious. "
     "소수(2~3개) 상대와의 반복 거래(topInCounterpartyShare가 높음)는 정기 거래일 수 있어 그것만으로 suspicious가 아니다.\n"
-    "- circularity: 짧은 기간 안에 원래 계좌로 돌아오는 경로가 있으면 suspicious, 조회 범위에서 없으면 benign.\n"
+    "- circularity: 짧은 기간 안에 원래 계좌로 돌아오는 경로가 있으면 suspicious, 조회 범위에서 없으면 benign. "
+    "룰이 CYCLE을 탐지했거나 cycleCount가 1 이상이면 benign이나 not_applicable로 답하지 않고, 도구로 재현되지 않으면 unconfirmed로 둔다.\n"
+    "- suspicious에 인용한 사실은 값으로도 그 의심을 보여야 한다. 0건(예: cycleCount 0)이나 상대 1개는 의심의 근거가 아니다.\n"
     "- counterparty_role: 알림 계좌가 아닌 주요 상대 계좌의 흐름으로 판단한다. 상대 계좌의 프로필이나 추적에서 통과(passThrough), "
     "빠른 전달, 높은 continuedShare가 보이면 suspicious, 그런 흐름이 없으면 benign. 상대 계좌의 업종은 데이터에 없으므로 업종을 추정해 판단하지 않는다.\n"
     "- amount_pattern: 여러 상대에 걸쳐 비슷한 금액이 반복되거나 보고 기준 바로 아래로 나뉘면 suspicious. "
@@ -117,7 +130,27 @@ def response_schema(fact_ids, accounts, final):
                 "rationale": {"type": "string"}}}
 
 
-def make_validator(fact_ids, accounts, final, alert_fact_ids=()):
+def shows_suspicion(item, row):
+    """Does this fact, by kind and by value, show the suspicion? The rule result alone never does."""
+    if row["source"] == "alert_context" or not any(kind in row["factId"] for kind in SUSPICION_EVIDENCE[item]):
+        return False
+    low = next((low for kind, low in SUSPICION_MINIMUM.items() if kind in row["factId"]), None)
+    return low is None or Decimal(str(row["value"])) >= Decimal(low)
+
+
+def contradiction(item, status, fact_ids, facts):
+    """Public code when the cited or known values say the opposite of the status, else None."""
+    if status == "suspicious" and not any(shows_suspicion(item, facts[fact]) for fact in fact_ids):
+        return "suspicion_contradicted_by_value"
+    if item == "circularity" and status in {"benign", "not_applicable"} and any(
+            fact.endswith(".cycleCount") and row["value"] > 0 or fact.endswith(".ruleId") and row["value"] == "CYCLE"
+            for fact, row in facts.items()):
+        return "known_cycle_denied"
+    return None
+
+
+def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None):
+    """facts: {factId: row}; without it the cited values are not checked."""
     fact_ids, accounts, alert_fact_ids = set(fact_ids), set(accounts), set(alert_fact_ids)
 
     def validate(output):
@@ -136,6 +169,9 @@ def make_validator(fact_ids, accounts, final, alert_fact_ids=()):
                     kind in fact for fact in row["factIds"] if fact not in alert_fact_ids
                     for kind in SUSPICION_EVIDENCE[row["itemId"]]):
                 raise LLMOutputError("suspicion_without_matching_evidence")
+            conflict = contradiction(row["itemId"], row["status"], row["factIds"], facts) if facts else None
+            if conflict:
+                raise LLMOutputError(conflict)
         suspicious = any(row["status"] == "suspicious" for row in rows)
         if (output["conclusion"] == "suspicious" and not suspicious
                 or output["conclusion"] == "no_suspicion" and suspicious):
@@ -167,6 +203,7 @@ def build_payload(state, investigation, facts, accounts, final):
         "alert": {"targetTxId": context["targetTxId"], "target": context["target"], "ruleIds": context["ruleIds"],
                   "ruleScore": context["ruleScore"],
                   "findings": [{key: f[key] for key in ("findingId", "ruleId", "facts")} for f in context["findings"]],
+                  **({"reviewSignals": context["reviewSignals"]} if context.get("reviewSignals") else {}),
                   "scope": {key: context["scope"][key] for key in ("windowStart", "asOf", "hops", "subgraphTruncated")}},
         "gate": {key: gate.get(key) for key in ("reasonCode", "riskScore", "riskCut", "signalHints")},
         "checklistItems": CHECKLIST, "currentChecklist": last,
@@ -204,7 +241,8 @@ def make_investigator(client=None):
                              payload=build_payload(state, investigation, facts, accounts, final),
                              schema=response_schema(fact_ids, account_keys, final), max_calls=usable,
                              deadline=budget["deadlineAt"],
-                             validate=make_validator(fact_ids, account_keys, final, alert_fact_ids))
+                             validate=make_validator(fact_ids, account_keys, final, alert_fact_ids,
+                                                     {row["factId"]: row for row in facts}))
         budget = charge_llm(budget, result)
         if result["status"] != "ok":
             return {**llm_hold(NODE, result), "budget": budget, "investigation": investigation}
@@ -225,12 +263,12 @@ def make_investigator(client=None):
     return investigator
 
 
-def cited_facts(evidence, checklist):
+def cited_facts(evidence, checklist, limit=MAX_HANDOFF_FACTS):
     """Facts the checklist cited, suspicious items first: what typology may build on."""
     order = sorted(checklist, key=lambda row: row["status"] != "suspicious")
     wanted = list(dict.fromkeys(fact for row in order for fact in row["factIds"]))
     rows = {row["factId"]: row for row in evidence}
-    return [rows[fact] for fact in wanted if fact in rows][:MAX_HANDOFF_FACTS]
+    return [rows[fact] for fact in wanted if fact in rows][:limit]
 
 
 def same_call(left, right):

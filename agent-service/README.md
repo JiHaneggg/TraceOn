@@ -8,19 +8,22 @@
 
 | 순서 | 노드 | 주체 | 상태 |
 |---|---|---|---|
-| 1 | `alert_context` | 코드 | 완료: 룰 엔진 재검산, 라벨 차단, 근거 사실 ID 부여 |
+| 1 | `alert_context` | 코드 | 완료: 룰 엔진 재검산, 라벨 차단, 근거 사실 ID 부여, 보조 검토 신호(반복 현금 입금) 재계산 |
 | 2 | `basic_profile` | 코드 | 완료: 유입·유출, 시간 집중도, 입금 후 출금(통과), 금액 패턴, 패턴 힌트, 라우팅 신호(팀 룰+ML 위험 점수, 임베딩 유사도) |
 | 3 | `evidence_check` | 코드 게이트 | 완료: 위험 점수 × 세탁 신호 사실 2×2 분기, 오탐 종료(근거 사실 ID 기록), 안전 규칙 |
 | 4 | 공통 LLM 호출부 | 코드 | 완료: 오류 분류, 제한된 재시도·백오프, 예외 없는 보류, 호출·시간 예산, 토큰·비용 기록, 보류 분류 |
 | 5 | `investigator` + `graph_tools` | LLM + 그래프 도구 | 완료: 도구 4개, 체크리스트 5항목, 코드 검증, 종료 조건(`evidence_check` 루프 검사). 실모델 검증 표본 결과는 아래 "조사 루프" 절 |
 | 6 | `typology` | LLM | PR #4: 룰 사실 ID와 RAG 청크 ID를 함께 인용해 유형 가설(cycle·fan_in·fan_out·other·uncertain). 닫힌 순환이 확인되면 순환 우선 |
-| 7 | `str_writer` | 코드 (템플릿) | PR #4: 기존 rag-service 검토 초안을 같은 문서 버전으로 생성. LLM을 쓰지 않는다 |
-| 8 | `verifier` (+ 선택 `report_judge`) | 코드 (+ LLM) | PR #4: 기존 사실·인용 검증, 통과하면 기존 Judge 규격으로 판정 |
-| 9 | `human_review` | 사람 | PR #4: 모든 결과에 사람 검토 필요 표시(`humanReviewRequired`). 승인·수정·반려 입력(interrupt)은 예정 |
+| 7 | `str_writer` | 코드 (템플릿) | 완료: rag-service 검토 초안은 그대로 만들고, 그 옆에 체크리스트·유형 가설을 근거 ID로 옮긴 "조사 결과" 절을 둔다. LLM을 쓰지 않는다 |
+| 8 | `verifier` (+ 선택 `report_judge`) | 코드 (+ LLM) | 완료: 초안의 사실·인용 검증, 조사 절의 사실 재계산·원문 대조. Judge는 초안과 조사 항목 일부를 한 번의 호출로 함께 판정. 조사 항목은 실제 모델로 판정해 보지 않았다 |
+| 9 | `human_review` | 사람 | 일부: 사람 검토에 온 알림마다 검토 묶음(`reviewPacket`)을 만든다. 게이트 종료는 묶음 대신 종료 기록을 남기고, 입력 반려는 아무것도 남기지 않는다. 백엔드 연결은 PR #9(병합 전), 화면 표시와 결정 처리는 예정이다 |
 
 ## 설치와 테스트
 
 저장소 루트에서 실행한다. 노드 테스트는 표준 라이브러리만 쓰므로 LangGraph가 없어도 돈다. 그래프 연결 테스트는 LangGraph가 없으면 건너뛴다.
+
+- **Python 3.13**에서 테스트했다. `requirements.txt`(LangGraph와 그 의존성)는 Python 3.14 Windows용 wheel이 모두 있는 것까지만 확인했고, 3.14에서 실행해 보지는 않았다.
+- 조사 실행과 `run_packet.py`에는 `requirements.txt`만 필요하다. numpy·scipy는 FastRP 임베딩 실험(아래 "노드 임베딩")에만 쓰므로 `requirements-embeddings.txt`로 따로 둔다. 이 고정 버전은 Python 3.14용 wheel이 없어 3.13까지 설치된다.
 
 ```powershell
 python -m venv .venv
@@ -58,6 +61,7 @@ python -m venv .venv
 Neo4j GDS `fastRP`와 같은 알고리즘을 numpy·scipy로 구현했다(`fastrp_embeddings.py`). 64차원 중 16차원은 계좌의 입출금 특성(상대 계좌 수, 거래 수, USD 합계)을 투영하고(GDS `propertyRatio` 0.25), 반복 가중치는 GDS 기본값 `[0, 1, 1]`이다.
 
 ```powershell
+.venv\Scripts\python -m pip install -r agent-service/requirements-embeddings.txt
 .venv\Scripts\python agent-service/fastrp_embeddings.py --train-end 2022-09-06T13:36:00
 .venv\Scripts\python agent-service/check_embeddings.py
 ```
@@ -129,6 +133,14 @@ python scripts/evaluate-recipient-hybrid.py evaluate --freeze artifacts/recipien
 - **경계 조정** (`tune_gate.py`, `gate_config.json`): V2 검증 구간에서 V2 룰이 올린 알림 217건(세탁 94·정상 123)만 사용하고, 위험 점수는 교차검증 점수를 쓴다. PPT의 Recall 손실 한도 5%는 시스템 전체 몫이므로 게이트에는 2%를 배정했다. 결과는 Recall 손실 1.1%(세탁 1건 종료), 오탐 감소 15.5%(정상 19건 종료)다. 5%를 모두 쓰면(경계 0.5618) 오탐 감소는 17.9%로 2.4%p 늘지만 세탁 3건을 더 놓친다.
 - **한계**: 세탁 신호 힌트가 정상 알림의 72%, 세탁 알림의 62%에서 나왔다. 기본 기준값으로는 사실 축의 구분력이 약하다. 게이트만으로는 PPT 목표(오탐 40% 감소)에 못 미치므로 나머지는 조사·유형 판별 단계에서 줄인다.
 
+### 보조 검토 신호
+
+백엔드는 룰이 탐지하지 않은 거래도 `graph.meta.repeatCashDeposit`(직전 7일 같은 방향의 현금 입금 4건)이 있으면 사람 검토 후보로 올린다. 에이전트는 이 신호를 그대로 믿지 않고 `review_signals.py`가 거래 방향·시각·지급 방식·순서를 그래프에서 다시 확인한다. 계약은 rag-service `evidence.repeat_deposit_evidence`와 같고, 맞지 않으면 알림을 반려한다(`review_signal_mismatch`).
+
+- 신호가 확인된 알림은 룰 미탐지(`rule_not_flagged`)나 낮은 위험 점수로 닫지 않는다. `investigate`로 보낸다(`auxiliary_review_signal`).
+- 신호는 알림 사실(`alert.signal.repeatCashDeposit.*`)이므로 그것만으로 의심 항목이 될 수 없다.
+- 신호 검사에서 반려된 알림은 다른 입력 반려처럼 바로 끝난다. 사람 검토로 가지 않고 검토 묶음도 없다.
+
 ## 공통 LLM 호출부 (llm_client)
 
 LLM 노드(investigator, typology, report_judge)는 모두 `LLMClient.call()`로 모델을 부른다. OpenAI Responses API의 엄격한 JSON 스키마 출력을 쓰고, 표준 라이브러리만 사용한다. 호출 결과는 예외 없이 `status`가 `ok` 또는 `held`인 사전으로 돌아온다.
@@ -193,6 +205,8 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 - `unconfirmed`가 아니면 근거 사실 ID를 하나 이상 인용한다. 입력에 없는 ID는 거부한다.
 - 알림 사실(`alert.*`, 룰 결과)만으로는 `suspicious`가 될 수 없다. 알림이 울린 이유를 다시 의심 근거로 쓰는 순환 논리를 막는다.
 - 항목마다 의심 근거로 인정하는 사실 종류가 정해져 있다(`SUSPICION_EVIDENCE`). 모양 힌트나 상대 계좌 수만으로는 경유 계좌로 보지 않는다.
+- 의심 근거는 값으로도 의심을 보여야 한다(`shows_suspicion`). 순환 0건, 상대 1개, 후속 거래 0건은 종류가 맞아도 근거가 아니다. 조정한 기준이 아니라 논리적 최소값이다.
+- 룰이 CYCLE을 탐지했거나 `cycleCount`가 1 이상이면 순환 항목을 정상이나 해당 없음으로 닫을 수 없다(`known_cycle_denied`).
 - 결론과 체크리스트가 모순되면 거부한다. 도구 인자는 도구별로 허용된 값만 받는다.
 
 **종료 조건** (`evidence_check.loop_decide`, PPT 순서). 결과 판정은 LLM이 결론을 낼 때만 한다. 체크리스트가 다 찼어도 LLM이 더 조사하려 하면 끊지 않는다.
@@ -207,6 +221,71 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 
 - 조사 루프는 LLM 호출 2회를 유형 판별과 Judge 몫으로 남긴다(`RESERVED_LLM_CALLS`). 초안은 템플릿이라 LLM을 쓰지 않는다. 도구 3회(`maxIterations`) 뒤에는 도구 없이 결론만 내는 마지막 기회를 한 번 준다.
 - `basic_profile`에 조사용 사실을 추가했다: `flow.topInCounterpartyShare`, `flow.topOutCounterpartyShare`, `amounts.similarAmountCounterparties`.
+
+### 조사 결과를 초안·Judge·사람에게 넘기기
+
+판단은 investigator와 typology가 이미 내렸다. 아래 단계는 그 판단을 근거 ID와 함께 옮기고 검증만 한다. 절 작성과 검증은 LLM을 쓰지 않고, Judge는 조사 항목을 더해도 호출 1회다(답이 형식이나 근거 검사에 걸리면 기존처럼 1회 재시도).
+
+| 단계 | 파일 | 하는 일 |
+|---|---|---|
+| 절 작성 | `investigation_section.py` | 알림 사유, 조사 경로, 확인한 사실, 해석, 유형 가설, 사람이 확인할 것을 **고정 문장**으로 쓴다. 의심·정상·해당 없음 판단, 확인한 사실, 알림 사유, 유형 가설 줄에는 사실 ID가, 유형 가설과 인용문 줄에는 문서 청크 ID가 붙고, 절의 `evidence`에서 값과 거래 ID로 풀린다. 안내와 주의 문구, 미확인 항목, 인용된 사실이 없는 조사 경로에는 ID가 없을 수 있다. 모델이 쓴 문장은 넣지 않는다 |
+| 재계산 | `evidence_replay.py` | 알림 그래프와 도구 호출 기록으로 사실을 처음부터 다시 계산한다. `expand_account`로 읽은 거래는 기록에 남은 원본으로 계산하고, 계좌와 기간만 확인한다. 원본 저장소와는 대조하지 않는다. 인용된 사실이 그 거래를 쓰면 절의 `expandedTransactions`에 싣는다 |
+| 검증 | `verify_section` | 사실의 값·거래 ID, 알림 식별자, 체크리스트와 문장의 일치, 인용문과 문서 원문, 확정 표현, Markdown과 해시를 확인한다. 초안이 있는 실행에서 실패하면 `rejected` / `investigation_section_invalid` |
+| Judge | `judge_evidence.py` | rag-service의 입력·지시문·판정 규칙에 조사 항목을 더한다: **의심·정상** 체크리스트 항목(`investigation:*`)과 유형 가설(`typology:*`). "해당 없음"과 "미확인" 항목은 판정하지 않는다. 근거 부족이 아닌 판정은 그 항목 자신의 사실 ID를, 가설은 자신의 문서 청크도 인용해야 한다. 결과의 `parts`에 초안과 조사의 판정을 따로 남긴다 |
+| 검토 묶음 | `review_packet.py` | 알림, 종료 사유, 게이트, 체크리스트, 조사 절, 초안, 검증, Judge, 우선순위 재료, 비용과 전체 해시(`packetSha256`) |
+| 게이트 종료 기록 | `closure_record.py` | 게이트가 닫은 알림의 스냅샷 해시, 룰 결과, 게이트 판정, 확인한 신호 사실과 값, 비용과 전체 해시(`recordSha256`). 아래 "게이트 종료 기록" |
+
+끝난 방식에 따라 남는 것 (모델·RAG 도구·Judge를 모두 연결한 실행):
+
+| 끝난 방식 | 조사 절 | 초안 | Judge 판정 | 검토 묶음 |
+|---|---|---|---|---|
+| 검증 통과 후 Judge 통과·보류·반려 | 있음 | 있음 | 있음 | 있음 |
+| 조사에서 의심 없음, 항목이 섞임, 조사 중단 | 있음 | 없음 | 없음 | 있음 |
+| 유형을 정하지 못함(`uncertain`), 초안 전 모델 실패 | 있음 | 없음 | 없음 | 있음 |
+| 게이트 보류 | 있음(조사 생략 표시) | 없음 | 없음 | 있음 |
+| 게이트 종료(낮은 위험, 룰 미탐지) | 없음 | 없음 | 없음 | **없음** (종료 기록을 남김) |
+| 입력 반려(룰 결과 불일치, 변조된 보조 신호, 정답 필드) | 없음 | 없음 | 없음 | **없음** |
+
+- 초안 전에 보류된 알림은 `human_review`가 조사 절을 만들고 검증해 무엇을 확인했는지 남긴다. 검증하지 못한 절은 보여 주지 않고 오류만 남긴다.
+- 검토 묶음의 `allowedDecisions`는 백엔드 이력 API와 같은 이름(`approved`, `revision_requested`, `rejected`)을 쓴다. 검증된 초안이 없거나 반려된 실행에는 `approved`가 없다.
+- 묶음에서 investigator의 판단 이유는 `unverifiedModelNotes`에만 있다. 초안, 조사 절, Judge 입력에는 들어가지 않는다.
+- 그래프 도구의 사실은 거래 ID를 최대 50건까지 기록한다(넘으면 `evidenceTruncated`). 조사 절과 판정 결과의 거래 ID는 기록된 만큼이고, Judge 입력에는 사실마다 최대 12건을 싣는다. `evidenceTxCount`는 기록된 건수이고, 상한에 걸려 실제 거래가 더 많은 사실에는 `evidenceTxCountIsMinimum`을 붙인다. 저장된 실모델 실행 52회의 마지막 체크리스트가 인용한 사실 459개 중 16개가 상한에 걸렸다.
+- Judge가 켜진 실행에서 문서 원문 스냅샷을 확인하지 못한 가설 인용은 Judge에 넘기지 않고 보류한다(`judge_evidence_unavailable`).
+
+**아직 연결되지 않은 것**
+- 시연 화면과 저장본은 Spring → rag-service Judge(`/v1/rag/reports/judge`) 경로를 쓴다. 조사 항목은 agent-service의 `report_judge`에만 들어가므로 **화면, 화면의 Judge 판정, 저장본에는 나오지 않는다.** 검토 묶음을 읽는 백엔드 코드는 PR #9(`feature/agent-packet-link`, 병합 전)에 있고, 화면 표시는 없다.
+- 이 브랜치의 백엔드는 Spring이 준비한 검증된 초안(`reviewId`)이 있어야 결정을 저장하고, 저장 요청에 `packetSha256` 자리가 없다. PR #9가 `packetSha256`과 초안 없는 결정 저장을 더한다.
+- 게이트 종료 기록을 읽는 화면이나 표본을 뽑아 점검하는 기능은 없다.
+
+### 검토 묶음 파일 (`run_packet.py`)
+
+백엔드의 조회 결과 하나를 조사하고 검토 묶음을 `data/agent-packets/<packetSha256>.json`에 저장한다(Git 제외).
+
+```powershell
+# 실행 중인 백엔드에서 (127.0.0.1만, 모델 호출 없음)
+.venv\Scripts\python -B agent-service/run_packet.py --base-url http://127.0.0.1:18087 --tx-id TX-000619283 --expand-account <계좌> --corpus data/rag/index.json
+# 저장해 둔 /api/graph 또는 /api/graph/expand 응답으로, 실제 모델 호출(유료)
+.venv\Scripts\python -B agent-service/run_packet.py --snapshot graph.json --corpus data/rag/index.json --mode openai --env-file .env
+```
+
+- **입력**: 응답의 `graph`와 `ruleResult`를 바꾸지 않고 쓴다. 묶음의 `identity`에 있는 `graphSha256`, `ruleResultSha256`, `targetTxId`가 그 조회 결과와 다르면 저장하지 않는다. `identity.snapshotId`는 에이전트의 ID이며 Spring의 snapshotId가 아니다.
+- **추가 조회를 하면 그래프가 바뀐다.** 사람이 결정할 화면과 같은 조회 결과로 조사해야 해시가 맞는다. `--expand-account`는 주어진 순서대로 추가 조회한 뒤의 그래프를 쓴다.
+- **룰**: 백엔드의 룰 결과를 그대로 쓴다. 백엔드는 기본 설정(24시간)이고 이 문서의 평가는 V2(7일)이므로, V2에서는 알림인 거래가 여기서는 룰 미탐지로 닫힐 수 있다.
+- **해시**: 파일에는 `packetSha256`이 없고, 파일 이름이 **파일 바이트의 SHA-256**이다. 읽는 쪽은 바이트를 해시한다. 파싱 후 다시 직렬화하면 Java에서는 0.001 미만 소수(`9.36E-4`)와 제어 문자(`\u001F`)의 표기가 달라 해시가 어긋난다. 파일은 1MB까지이고, 임시 파일에 쓴 뒤 이름을 바꿔 쓰다 만 파일이 보이지 않는다.
+- **RAG 버전**: 백엔드와 같은 rag-service로 실행해야 한다. 이 브랜치(`546f982` 기반)의 rag-service는 근거 정책 v2로 만든 색인을 거부한다(`corpus_unreadable`). 공통 시연은 `codex/common-review-demo`와 합친 트리에서 실행한다.
+- **위험 점수**: 응답의 `hybridScore`를 대상·시각·그래프 해시가 모두 같을 때만 쓴다. 점수가 높고 세탁 신호가 있으면 게이트가 `fast_track`으로 보내 **조사와 체크리스트가 없다**. 체크리스트를 보려면 `--score none`으로 실행한다.
+- **모델**: 기본은 `offline`(호출 0회, `llm_not_configured` 보류 묶음)이다. `openai`에서만 호출하고, 키가 들어간 묶음은 저장하지 않는다.
+- **계좌 추가 조회 도구**(`expand_account`)는 원본 저장소를 붙이지 않아 거래를 더하지 않는다.
+- **종료 코드**: 0 저장함 / 2 입력·색인·저장 오류 / 3 묶음 없음: 입력 반려, 또는 게이트 종료(종료 기록은 저장하고 요약의 `closureFile`에 경로를 적는다).
+
+### 게이트 종료 기록 (`closure_record.py`)
+
+게이트가 닫은 알림(룰 미탐지, 또는 위험이 낮고 세탁 신호가 없음)은 사람 검토 목록에 올리지 않는다. 대신 왜 닫았는지를 `data/agent-closures/<recordSha256>.json`에 남긴다(Git 제외). 감사와 표본 점검용이다(2026-11-28 human_review 설계의 결정 D).
+
+- **내용**: 대상 거래와 그래프·룰 해시(`identity`), 룰 점수·기준값·걸린 룰(`alert`), 게이트 판정(위험 점수, 경계 `riskCut`, 이유 코드), 위험 점수의 출처(`riskScore`), 게이트가 보고 신호가 없다고 판단한 사실의 값과 거래 ID(`checkedFacts`), 비용(LLM 0회). `humanReviewRequired=false`이고 `allowedDecisions`가 없다.
+- **형식**: 검토 묶음과 같다. 파일 이름이 파일 바이트의 SHA-256이고, 해시(`recordSha256`)는 파일 안에 넣지 않는다.
+- **검토 묶음과 다른 폴더에 둔다.** 백엔드(PR #9)는 묶음 폴더의 파일을 모두 사람 검토 대상으로 읽고, 형식이 다른 파일은 조회할 때마다 경고를 남긴다. `run_packet.py`는 `--output-dir` 옆의 `agent-closures`에 쓰고(`--closure-dir`로 바꿀 수 있음), 두 폴더가 같으면 실행하지 않는다.
+- 입력 반려(룰 결과 불일치, 변조된 보조 신호, 정답 필드)는 게이트 전에 끝나므로 기록이 없다.
 
 **실모델 실행** (V2 검증 구간, 교차검증 위험 점수, 원본 색인 확장):
 
