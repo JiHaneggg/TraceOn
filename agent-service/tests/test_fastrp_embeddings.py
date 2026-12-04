@@ -54,7 +54,7 @@ def profile(alias, key):
     return {"alias": alias, "accountKey": key}
 
 
-@unittest.skipUnless(HAS_NUMERIC, "numpy/scipy not installed: pip install -r agent-service/requirements.txt")
+@unittest.skipUnless(HAS_NUMERIC, "numpy/scipy not installed: pip install -r agent-service/requirements-embeddings.txt")
 class FastRPTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

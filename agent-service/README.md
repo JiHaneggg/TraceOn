@@ -22,6 +22,9 @@
 
 저장소 루트에서 실행한다. 노드 테스트는 표준 라이브러리만 쓰므로 LangGraph가 없어도 돈다. 그래프 연결 테스트는 LangGraph가 없으면 건너뛴다.
 
+- **Python 3.13**에서 테스트했다. `requirements.txt`(LangGraph와 그 의존성)는 Python 3.14 Windows용 wheel이 모두 있는 것까지만 확인했고, 3.14에서 실행해 보지는 않았다.
+- 조사 실행과 `run_packet.py`에는 `requirements.txt`만 필요하다. numpy·scipy는 FastRP 임베딩 실험(아래 "노드 임베딩")에만 쓰므로 `requirements-embeddings.txt`로 따로 둔다. 이 고정 버전은 Python 3.14용 wheel이 없어 3.13까지 설치된다.
+
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -r agent-service/requirements.txt
@@ -58,6 +61,7 @@ python -m venv .venv
 Neo4j GDS `fastRP`와 같은 알고리즘을 numpy·scipy로 구현했다(`fastrp_embeddings.py`). 64차원 중 16차원은 계좌의 입출금 특성(상대 계좌 수, 거래 수, USD 합계)을 투영하고(GDS `propertyRatio` 0.25), 반복 가중치는 GDS 기본값 `[0, 1, 1]`이다.
 
 ```powershell
+.venv\Scripts\python -m pip install -r agent-service/requirements-embeddings.txt
 .venv\Scripts\python agent-service/fastrp_embeddings.py --train-end 2022-09-06T13:36:00
 .venv\Scripts\python agent-service/check_embeddings.py
 ```
