@@ -193,8 +193,8 @@ PR #4(`codex/investigation-next`) 위에 5단계 브랜치(`feature/agent-invest
 
 **한계**
 - 실제 모델로 Judge의 조사 항목을 판정해 보지 않았다. investigator 지시문에 두 문장을 더했으므로 같은 239건을 다시 돌려야 이전 결과와 비교할 수 있다.
-- 시연 화면과 저장본에 연결되지 않았다. 화면은 Spring → rag-service Judge 경로를 쓰고 조사 항목은 agent-service의 Judge에만 들어간다. 백엔드 저장 요청에는 `packetSha256` 자리가 없다.
-- 초안 전에 보류된 알림(의심 없음 포함)에는 초안과 Judge 판정이 없다. 입력 반려(변조된 보조 신호 포함)와 게이트 종료에는 검토 묶음이 없다.
+- 시연 화면과 저장본에 연결되지 않았다. 화면은 Spring → rag-service Judge 경로를 쓰고 조사 항목은 agent-service의 Judge에만 들어간다. 백엔드 저장 요청에는 `packetSha256` 자리가 없다(백엔드 PR #9가 추가, 병합 전).
+- 초안 전에 보류된 알림(의심 없음 포함)에는 초안과 Judge 판정이 없다. 입력 반려(변조된 보조 신호 포함)와 게이트 종료에는 검토 묶음이 없다. 게이트 종료는 대신 종료 기록(`data/agent-closures/`, `closure_record.py`)을 남긴다. 그 기록을 읽는 화면은 없다.
 - Judge는 의심·정상 항목과 유형 가설만 판정한다. 해당 없음과 미확인 항목은 판정하지 않는다.
 - 순환 부정 차단은 실데이터로 확인하지 못했다. 저장된 52회에 CYCLE 룰 알림이 없다.
 - 그래프 도구의 사실은 거래 ID를 50건까지만 기록한다. 마지막 체크리스트가 인용한 사실 459개 중 16개가 상한에 걸렸다. Judge 입력에는 `evidenceTxCountIsMinimum`으로 표시한다.

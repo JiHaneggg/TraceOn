@@ -16,7 +16,7 @@
 | 6 | `typology` | LLM | PR #4: 룰 사실 ID와 RAG 청크 ID를 함께 인용해 유형 가설(cycle·fan_in·fan_out·other·uncertain). 닫힌 순환이 확인되면 순환 우선 |
 | 7 | `str_writer` | 코드 (템플릿) | 완료: rag-service 검토 초안은 그대로 만들고, 그 옆에 체크리스트·유형 가설을 근거 ID로 옮긴 "조사 결과" 절을 둔다. LLM을 쓰지 않는다 |
 | 8 | `verifier` (+ 선택 `report_judge`) | 코드 (+ LLM) | 완료: 초안의 사실·인용 검증, 조사 절의 사실 재계산·원문 대조. Judge는 초안과 조사 항목 일부를 한 번의 호출로 함께 판정. 조사 항목은 실제 모델로 판정해 보지 않았다 |
-| 9 | `human_review` | 사람 | 일부: 사람 검토에 온 알림마다 검토 묶음(`reviewPacket`)을 만든다. 입력 반려와 게이트 종료는 묶음이 없고, 백엔드·화면 연결과 결정 처리는 예정이다 |
+| 9 | `human_review` | 사람 | 일부: 사람 검토에 온 알림마다 검토 묶음(`reviewPacket`)을 만든다. 게이트 종료는 묶음 대신 종료 기록을 남기고, 입력 반려는 아무것도 남기지 않는다. 백엔드 연결은 PR #9(병합 전), 화면 표시와 결정 처리는 예정이다 |
 
 ## 설치와 테스트
 
@@ -233,6 +233,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 검증 | `verify_section` | 사실의 값·거래 ID, 알림 식별자, 체크리스트와 문장의 일치, 인용문과 문서 원문, 확정 표현, Markdown과 해시를 확인한다. 초안이 있는 실행에서 실패하면 `rejected` / `investigation_section_invalid` |
 | Judge | `judge_evidence.py` | rag-service의 입력·지시문·판정 규칙에 조사 항목을 더한다: **의심·정상** 체크리스트 항목(`investigation:*`)과 유형 가설(`typology:*`). "해당 없음"과 "미확인" 항목은 판정하지 않는다. 근거 부족이 아닌 판정은 그 항목 자신의 사실 ID를, 가설은 자신의 문서 청크도 인용해야 한다. 결과의 `parts`에 초안과 조사의 판정을 따로 남긴다 |
 | 검토 묶음 | `review_packet.py` | 알림, 종료 사유, 게이트, 체크리스트, 조사 절, 초안, 검증, Judge, 우선순위 재료, 비용과 전체 해시(`packetSha256`) |
+| 게이트 종료 기록 | `closure_record.py` | 게이트가 닫은 알림의 스냅샷 해시, 룰 결과, 게이트 판정, 확인한 신호 사실과 값, 비용과 전체 해시(`recordSha256`). 아래 "게이트 종료 기록" |
 
 끝난 방식에 따라 남는 것 (모델·RAG 도구·Judge를 모두 연결한 실행):
 
@@ -242,7 +243,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 조사에서 의심 없음, 항목이 섞임, 조사 중단 | 있음 | 없음 | 없음 | 있음 |
 | 유형을 정하지 못함(`uncertain`), 초안 전 모델 실패 | 있음 | 없음 | 없음 | 있음 |
 | 게이트 보류 | 있음(조사 생략 표시) | 없음 | 없음 | 있음 |
-| 게이트 종료(낮은 위험, 룰 미탐지) | 없음 | 없음 | 없음 | **없음** |
+| 게이트 종료(낮은 위험, 룰 미탐지) | 없음 | 없음 | 없음 | **없음** (종료 기록을 남김) |
 | 입력 반려(룰 결과 불일치, 변조된 보조 신호, 정답 필드) | 없음 | 없음 | 없음 | **없음** |
 
 - 초안 전에 보류된 알림은 `human_review`가 조사 절을 만들고 검증해 무엇을 확인했는지 남긴다. 검증하지 못한 절은 보여 주지 않고 오류만 남긴다.
@@ -252,9 +253,9 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 - Judge가 켜진 실행에서 문서 원문 스냅샷을 확인하지 못한 가설 인용은 Judge에 넘기지 않고 보류한다(`judge_evidence_unavailable`).
 
 **아직 연결되지 않은 것**
-- 시연 화면과 저장본은 Spring → rag-service Judge(`/v1/rag/reports/judge`) 경로를 쓴다. 조사 항목은 agent-service의 `report_judge`에만 들어가므로 **화면, 화면의 Judge 판정, 저장본에는 나오지 않는다.** 검토 묶음을 읽는 백엔드·프론트 코드도 아직 없다.
-- 백엔드는 Spring이 준비한 검증된 초안(`reviewId`)이 있어야 결정을 저장하고, 저장 요청에 `packetSha256` 자리가 없다. 묶음을 파일로 남기는 쪽(`run_packet.py`, 아래)은 만들었고, 그 파일을 읽어 저장본에 잇는 쪽은 백엔드 작업이다(2026-12-01 협의 중).
-- 게이트가 닫은 알림도 묶음을 보관하기로 했지만(검토 큐에는 올리지 않음) 구현하지 않았다.
+- 시연 화면과 저장본은 Spring → rag-service Judge(`/v1/rag/reports/judge`) 경로를 쓴다. 조사 항목은 agent-service의 `report_judge`에만 들어가므로 **화면, 화면의 Judge 판정, 저장본에는 나오지 않는다.** 검토 묶음을 읽는 백엔드 코드는 PR #9(`feature/agent-packet-link`, 병합 전)에 있고, 화면 표시는 없다.
+- 이 브랜치의 백엔드는 Spring이 준비한 검증된 초안(`reviewId`)이 있어야 결정을 저장하고, 저장 요청에 `packetSha256` 자리가 없다. PR #9가 `packetSha256`과 초안 없는 결정 저장을 더한다.
+- 게이트 종료 기록을 읽는 화면이나 표본을 뽑아 점검하는 기능은 없다.
 
 ### 검토 묶음 파일 (`run_packet.py`)
 
@@ -275,7 +276,16 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 - **위험 점수**: 응답의 `hybridScore`를 대상·시각·그래프 해시가 모두 같을 때만 쓴다. 점수가 높고 세탁 신호가 있으면 게이트가 `fast_track`으로 보내 **조사와 체크리스트가 없다**. 체크리스트를 보려면 `--score none`으로 실행한다.
 - **모델**: 기본은 `offline`(호출 0회, `llm_not_configured` 보류 묶음)이다. `openai`에서만 호출하고, 키가 들어간 묶음은 저장하지 않는다.
 - **계좌 추가 조회 도구**(`expand_account`)는 원본 저장소를 붙이지 않아 거래를 더하지 않는다.
-- **종료 코드**: 0 저장함 / 2 입력·색인·저장 오류 / 3 입력 반려나 게이트 종료라 묶음이 없음.
+- **종료 코드**: 0 저장함 / 2 입력·색인·저장 오류 / 3 묶음 없음: 입력 반려, 또는 게이트 종료(종료 기록은 저장하고 요약의 `closureFile`에 경로를 적는다).
+
+### 게이트 종료 기록 (`closure_record.py`)
+
+게이트가 닫은 알림(룰 미탐지, 또는 위험이 낮고 세탁 신호가 없음)은 사람 검토 목록에 올리지 않는다. 대신 왜 닫았는지를 `data/agent-closures/<recordSha256>.json`에 남긴다(Git 제외). 감사와 표본 점검용이다(2026-11-28 human_review 설계의 결정 D).
+
+- **내용**: 대상 거래와 그래프·룰 해시(`identity`), 룰 점수·기준값·걸린 룰(`alert`), 게이트 판정(위험 점수, 경계 `riskCut`, 이유 코드), 위험 점수의 출처(`riskScore`), 게이트가 보고 신호가 없다고 판단한 사실의 값과 거래 ID(`checkedFacts`), 비용(LLM 0회). `humanReviewRequired=false`이고 `allowedDecisions`가 없다.
+- **형식**: 검토 묶음과 같다. 파일 이름이 파일 바이트의 SHA-256이고, 해시(`recordSha256`)는 파일 안에 넣지 않는다.
+- **검토 묶음과 다른 폴더에 둔다.** 백엔드(PR #9)는 묶음 폴더의 파일을 모두 사람 검토 대상으로 읽고, 형식이 다른 파일은 조회할 때마다 경고를 남긴다. `run_packet.py`는 `--output-dir` 옆의 `agent-closures`에 쓰고(`--closure-dir`로 바꿀 수 있음), 두 폴더가 같으면 실행하지 않는다.
+- 입력 반려(룰 결과 불일치, 변조된 보조 신호, 정답 필드)는 게이트 전에 끝나므로 기록이 없다.
 
 **실모델 실행** (V2 검증 구간, 교차검증 위험 점수, 원본 색인 확장):
 

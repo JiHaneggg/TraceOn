@@ -11,6 +11,9 @@ the snapshot the person will decide on, or the hashes will not match.
     python agent-service/run_packet.py --snapshot graph.json --corpus data/rag/index.json \\
         --mode openai --env-file .env
 
+A run the gate closes has no packet; its closure record goes to agent-closures next to the
+packet folder (closure_record.py), so the backend never lists it for review.
+
 Only --mode openai calls the model (paid). The key comes from the environment or --env-file
 and is never written. Run this with the rag-service version that the backend uses: an older
 one cannot read a newer index, and a different one writes a different draft.
@@ -28,6 +31,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 import _paths  # noqa: F401
+from closure_record import HASH_KEY, build_closure, write_closure
 from corpus import canonical, digest
 from packet_files import DEFAULT_DIR, PacketFileError, packet_bytes, write_packet
 
@@ -118,24 +122,29 @@ class SnapshotRisk:
 
 
 def investigate(payload, *, client, tools, use_score=True):
-    """Final state of one investigation; state["reviewPacket"] is missing when it ended before human review."""
+    """Final state of one investigation: with state["reviewPacket"] when it reached human review,
+    with state["closureRecord"] when the gate closed it, with neither when the input was rejected."""
     from investigation_graph import run_investigation
     alert = snapshot_alert(payload)
     state = run_investigation(alert, risk_source=SnapshotRisk(payload.get("hybridScore") if use_score else None),
                               llm_client=client, call_tool=tools.call, judge_enabled=True)
-    packet = state.get("reviewPacket")
-    if packet is not None:
-        identity = packet["identity"]
-        if (identity["targetTxId"], identity["graphSha256"], identity["ruleResultSha256"]) != (
-                alert["graph"]["targetTxId"], digest(canonical(alert["graph"])), digest(canonical(alert["ruleResult"]))):
-            raise SnapshotError("packet_identity_mismatch")
+    if state.get("status") == "closed":
+        state = {**state, "closureRecord": build_closure(state)}
+    expected = (alert["graph"]["targetTxId"], digest(canonical(alert["graph"])), digest(canonical(alert["ruleResult"])))
+    for name, label in (("reviewPacket", "packet"), ("closureRecord", "closure")):
+        identity = state[name]["identity"] if name in state else None
+        if identity is not None and (identity["targetTxId"], identity["graphSha256"],
+                                     identity["ruleResultSha256"]) != expected:
+            raise SnapshotError(f"{label}_identity_mismatch")
     return state
 
 
-def summary(state, path, seconds):
-    packet, judge = state.get("reviewPacket"), state.get("judge") or {}
+def summary(state, path, seconds, closure_path=None):
+    packet, judge, closure = state.get("reviewPacket"), state.get("judge") or {}, state.get("closureRecord")
     return {"packetSha256": packet["packetSha256"] if packet else None, "file": str(path) if path else None,
             "bytes": path.stat().st_size if path else None,
+            "closureRecordSha256": closure[HASH_KEY] if closure and closure_path else None,
+            "closureFile": str(closure_path) if closure_path else None,
             "targetTxId": state["alert"]["graph"].get("targetTxId"),
             "status": state["status"], "reasonCodes": state["reasonCodes"],
             "gate": (state.get("gate") or {}).get("reasonCode"),
@@ -165,9 +174,14 @@ def main(argv=None, client=None):
                         help="none ignores the demo score, so a high score cannot skip the investigation")
     parser.add_argument("--env-file")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_DIR)
+    parser.add_argument("--closure-dir", type=Path,
+                        help="where gate closures are recorded; default: agent-closures next to --output-dir")
     args = parser.parse_args(argv)
     if bool(args.base_url) != bool(args.tx_id) or args.snapshot and args.expand_account:
         parser.error("Use --base-url with --tx-id (and --expand-account), or --snapshot alone")
+    closure_dir = args.closure_dir or args.output_dir.parent / "agent-closures"
+    if closure_dir.resolve() == args.output_dir.resolve():
+        parser.error("--closure-dir must differ from --output-dir: the backend lists every packet file for review")
     key = ""
     if client is None:
         key, model = configuration({**os.environ, **(read_env_file(args.env_file) if args.env_file else {})}
@@ -179,7 +193,7 @@ def main(argv=None, client=None):
         tools = AgentTools(Index(args.corpus))
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(2, f"corpus_unreadable: {error} (use the rag-service version that published this index)\n")
-    started, path = time.perf_counter(), None
+    started, path, closure_path = time.perf_counter(), None, None
     try:
         payload = (_loads(args.snapshot.read_bytes()) if args.snapshot
                    else fetch_snapshot(args.base_url, args.tx_id, args.expand_account))
@@ -188,10 +202,14 @@ def main(argv=None, client=None):
             if key and key.encode() in packet_bytes(state["reviewPacket"]):
                 raise PacketFileError("packet_contains_the_credential")
             path = write_packet(state["reviewPacket"], args.output_dir)
+        if "closureRecord" in state:
+            if key and key.encode() in packet_bytes(state["closureRecord"], HASH_KEY):
+                raise PacketFileError("closure_contains_the_credential")
+            closure_path = write_closure(state["closureRecord"], closure_dir)
     except (SnapshotError, PacketFileError, OSError) as error:
         parser.exit(2, f"{error}\n")
-    print(json.dumps(summary(state, path, time.perf_counter() - started), ensure_ascii=False, indent=2))
-    return 0 if path else 3   # 3: rejected input or closed by the gate, so there is no packet
+    print(json.dumps(summary(state, path, time.perf_counter() - started, closure_path), ensure_ascii=False, indent=2))
+    return 0 if path else 3   # 3: no packet; rejected input, or closed by the gate (see closureFile)
 
 
 if __name__ == "__main__":

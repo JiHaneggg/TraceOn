@@ -15,6 +15,7 @@ from support import HAS_LANGGRAPH, load_alert, repeat_deposit_alert
 
 import _paths  # noqa: F401
 from agent_workflow_demo import fixture_tools
+from closure_record import HASH_KEY, read_closure
 from corpus import canonical, digest
 from packet_files import MAX_PACKET_BYTES, PacketFileError, packet_bytes, read_packet, write_packet
 from run_packet import SnapshotError, SnapshotRisk, fetch_snapshot, investigate, main, snapshot_alert
@@ -206,6 +207,7 @@ class RunTests(BackendCase):
         self.root = Path(temporary.name)
         self.tools, _ = fixture_tools(self.root / "rag")
         self.corpus, self.out = self.root / "rag" / "index.json", self.root / "agent-packets"
+        self.closures = self.root / "agent-closures"   # the default: next to the packet folder
 
     def run_main(self, *argv, client=None):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -249,6 +251,7 @@ class RunTests(BackendCase):
         self.assertEqual(packet["identity"]["corpusSha256"], prepared["corpusSha256"])
         self.assertEqual(out["judge"], {"draft": "passed", "investigation": "passed"})
         self.assertEqual(out["bytes"], Path(out["file"]).stat().st_size)
+        self.assertEqual((out["closureFile"], self.closures.exists()), (None, False))
 
     def test_expanded_backend_snapshot_gives_the_expanded_graphs_packet(self):
         hashes = set()
@@ -282,16 +285,63 @@ class RunTests(BackendCase):
         self.assertEqual((code, out["gate"], out["riskScore"], out["investigated"]),
                          (0, "risk_unavailable_with_facts", None, True))
 
-    def test_runs_that_end_before_human_review_write_no_file(self):
-        unflagged = repeat_deposit_alert()
-        unflagged["graph"]["meta"].pop("repeatCashDeposit")
+    def unflagged(self, **options):
+        payload = repeat_deposit_alert(**options)
+        payload["graph"]["meta"].pop("repeatCashDeposit")
+        return payload
+
+    def test_runs_that_end_before_human_review_write_no_packet(self):
         forged = repeat_deposit_alert()
         forged["graph"]["edges"][1]["paymentFormat"] = "Cash"
-        for payload, reason in ((unflagged, "rule_not_flagged"), (forged, "review_signal_mismatch")):
-            with self.subTest(reason):
-                code, out, _ = self.run_main("--snapshot", self.snapshot(payload))
-                self.assertEqual((code, out["file"], out["packetSha256"], out["reasonCodes"]), (3, None, None, [reason]))
+        code, out, _ = self.run_main("--snapshot", self.snapshot(forged))
+        self.assertEqual((code, out["file"], out["closureFile"], out["reasonCodes"]),
+                         (3, None, None, ["review_signal_mismatch"]))
+        self.assertFalse(self.closures.exists())   # rejected input never reached the gate
+
+        payload = self.unflagged()
+        code, out, _ = self.run_main("--snapshot", self.snapshot(payload))
+        self.assertEqual((code, out["file"], out["packetSha256"], out["reasonCodes"]), (3, None, None, ["rule_not_flagged"]))
         self.assertFalse(self.out.exists())
+        path = Path(out["closureFile"])
+        self.assertEqual([file.name for file in self.closures.iterdir()], [path.name])
+        record = read_closure(path)
+        self.assertEqual(record[HASH_KEY], out["closureRecordSha256"])
+        self.assertEqual({key: record["identity"][key] for key in ("targetTxId", "graphSha256", "ruleResultSha256")},
+                         {"targetTxId": payload["graph"]["targetTxId"], "graphSha256": digest(canonical(payload["graph"])),
+                          "ruleResultSha256": digest(canonical(payload["ruleResult"]))})
+        self.assertEqual((record["alert"]["flagged"], record["outcome"]["reasonCodes"], record["cost"]["llmCalls"]),
+                         (False, ["rule_not_flagged"], 0))
+        self.assertEqual([row["factId"] for row in record["checkedFacts"]], record["gate"]["closureBasisFactIds"])
+
+    def test_closure_of_another_snapshot_is_not_stored(self):
+        from investigation_graph import run_investigation
+        other = self.unflagged(forwarded=True)
+
+        def swapped(alert, **options):
+            return run_investigation(other, **options)
+
+        with patch("investigation_graph.run_investigation", swapped):
+            code, out, err = self.run_main("--snapshot", self.snapshot(self.unflagged()))
+        self.assertEqual((code, out, err.strip()), (2, None, "closure_identity_mismatch"))
+        self.assertFalse(self.closures.exists())
+
+    def test_closures_never_go_to_the_packet_folder(self):
+        code, out, err = self.run_main("--snapshot", self.snapshot(self.unflagged()), "--closure-dir", str(self.out))
+        self.assertEqual((code, out), (2, None))
+        self.assertIn("--closure-dir must differ from --output-dir", err)
+        code, out, _ = self.run_main("--snapshot", self.snapshot(self.unflagged()), "--closure-dir", str(self.root / "audit"))
+        self.assertEqual((code, Path(out["closureFile"]).parent), (3, self.root / "audit"))
+        self.assertFalse(self.out.exists() or self.closures.exists())
+
+    def test_closure_with_the_credential_is_not_stored(self):
+        payload = self.unflagged()
+        key = payload["graph"]["targetTxId"]   # any text that certainly ends up in the record
+        with patch.dict("os.environ", {"OPENAI_API_KEY": key, "OPENAI_MODEL": "m"}), \
+                patch("llm_client.urlopen", side_effect=OSError("offline")) as network:
+            code, out, err = self.run_main("--snapshot", self.snapshot(payload), "--mode", "openai")
+        self.assertEqual((code, out, err.strip()), (2, None, "closure_contains_the_credential"))
+        self.assertFalse(network.called)   # the gate closes without a model call
+        self.assertFalse(self.closures.exists())
 
     def test_packet_of_another_snapshot_is_not_stored(self):
         from investigation_graph import run_investigation
