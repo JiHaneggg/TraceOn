@@ -118,3 +118,17 @@ test('human review stage shows a decision saved with an investigation packet but
   assert.equal(row({...base,hasPacket:true,humanReview:{decision:'revision_requested',note:'x'}}).state,'held');
   assert.equal(row({graph:true,archive:true,result:okResult(),humanReview:{decision:'rejected',note:'x'}}).detail,'초안 반려'); // 초안이 있으면 기존 문구
 });
+
+test('saved analysis has no judgeState: Judge stage follows the saved review.judge (real Compose finding)',()=>{
+  const saved=judge=>({...okResult(),...(judge?{judge}:{})});                  // 저장 응답: judgeState 없음
+  assert.equal(judgeStage(saved({decisionStatus:'not_judged'})).state,'na');   // 현재 분석 기준이면 여전히 '미연동'
+  assert.deepEqual(judgeStage(saved({decisionStatus:'not_judged'}),{archive:true}),{state:'failed',note:'모델 판정 미완료'});
+  assert.deepEqual(judgeStage(saved({decisionStatus:'passed',verificationScore:100}),{archive:true}),{state:'done',note:'통과 · 100점'});
+  assert.equal(judgeStage(saved({decisionStatus:'held'}),{archive:true}).state,'held');
+  assert.equal(judgeStage(saved({decisionStatus:'rejected'}),{archive:true}).state,'rejected');
+  assert.equal(judgeStage(saved(null),{archive:true}).note,'저장 당시 판정 없음');
+  assert.equal(judgeStage(saved({decisionStatus:'passed'}),{archive:true,pendingJudge:true}).state,'done');   // 저장본은 판정 중이 될 수 없다
+  assert.equal(judgeStage(null,{archive:true}).note,'미연동');                  // 초안 없는 저장본
+  const stages=pipelineStages({graph:true,archive:true,result:saved({decisionStatus:'not_judged'})});
+  assert.equal(stages.find(stage=>stage.key==='judge').text,'모델 판정 미완료');
+});

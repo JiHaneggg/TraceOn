@@ -41,11 +41,14 @@ export function reviewBadge(result, {fixture = false, archive = false} = {}) {
 
 // Judge (의미 검토): 팀 구현(judge-format.mjs)과 같은 필드를 읽는다. result.judgeState가 있어야 Judge 연동 응답이고,
 // result.judge가 아직 없으면 "실행 전"(별도 버튼으로 실행), decisionStatus는 passed/held/rejected/not_judged.
-export function judgeStage(result, {pendingJudge = false} = {}) {
-  if (!result?.judgeState) return {state: 'na', note: '미연동'};
-  if (pendingJudge) return {state: 'running', note: '판정 중'};
+// 현재 분석은 실시간 상태 필드 `judgeState`가 있어야 Judge를 연동한 것으로 본다.
+// 저장본 응답에는 `judgeState`가 없고 저장 당시 결과가 `review.judge`에 남으므로, 저장본은 그 값을 기준으로 표시한다.
+export function judgeStage(result, {pendingJudge = false, archive = false} = {}) {
+  if (!result) return {state: 'na', note: '미연동'};
+  if (!archive && !result.judgeState) return {state: 'na', note: '미연동'};
+  if (pendingJudge && !archive) return {state: 'running', note: '판정 중'};
   const judge = result.judge;
-  if (!judge) return {state: 'idle', note: '실행 전'};
+  if (!judge) return archive ? {state: 'idle', note: '저장 당시 판정 없음'} : {state: 'idle', note: '실행 전'};
   const score = Number.isFinite(judge.verificationScore) ? ` · ${judge.verificationScore}점` : '';
   switch (judge.decisionStatus) {
     case 'passed': return {state: 'done', note: `통과${score}`};
@@ -69,7 +72,7 @@ export const STATE_MARK = {idle: '○', running: '', done: '✓', held: '!', rej
 // counts: {facts, citations, checksPassed, checksTotal, graphEdges} — 화면이 응답에서 센 값. 없으면 설명 줄을 생략한다.
 export function pipelineStages({graph = false, archive = false, pending = false, pendingJudge = false, judgeFailed = false, failed = false, result = null, counts = {}, humanReview = null, hasPacket = false} = {}) {
   let evidence = 'idle', check = 'idle', human = 'idle';
-  let judge = judgeStage(result, {pendingJudge});
+  let judge = judgeStage(result, {pendingJudge, archive});
   if (pending) { evidence = 'running'; check = 'running'; }
   else if (failed) { if (result) { evidence = 'done'; check = 'failed'; } else evidence = 'failed'; }
   else if (result) {
