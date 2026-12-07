@@ -104,3 +104,15 @@ test('archive refuses packet/decision mismatches',()=>{
 test('archive without packet and without draft still cannot carry a decision (old behaviour)',()=>{
   const result=archive({agentPacket:null});result.history.agentPacketSha256=undefined;assert.throws(()=>assertArchive(result),/사람 검토/);
 });
+
+import {endpointMissing} from '../static/packet-format.mjs';
+test('a backend without the packet API (Spring default 404/405) is "not offered", app errors are not',()=>{
+  assert.equal(endpointMissing({status:404,code:'Not Found'}),true);      // Spring 기본 오류 본문
+  assert.equal(endpointMissing({status:404,code:'http_404'}),true);       // 본문 없는 404
+  assert.equal(endpointMissing({status:405,code:'Method Not Allowed'}),true);
+  assert.equal(endpointMissing({status:404,code:'review_not_found'}),false);   // 앱이 준 오류는 그대로 보여 준다
+  assert.equal(endpointMissing({status:409,code:'Conflict'}),false);
+  assert.equal(endpointMissing({status:503,code:'packet_storage_unavailable'}),false);
+  assert.equal(endpointMissing({status:0,code:'network'}),false);
+  assert.equal(endpointMissing(null),false);
+});

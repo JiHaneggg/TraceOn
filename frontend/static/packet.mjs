@@ -4,7 +4,7 @@ import {RequestEpoch} from './review-format.mjs';
 import {isFixture} from './runtime.mjs';
 import {savedTime} from './history-format.mjs';
 import {amountText,timeText} from './format.mjs';
-import {assertPacketResponse,assertPacketView,expandedTransactions,investigationJudgeText,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from './packet-format.mjs';
+import {assertPacketResponse,assertPacketView,endpointMissing,expandedTransactions,investigationJudgeText,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from './packet-format.mjs';
 
 const $=id=>document.getElementById(id);
 function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=String(text);return node;}
@@ -12,7 +12,7 @@ function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.cla
 // 에이전트 조사 묶음 표시. 검토 초안(RAG)과 따로 보여 주며, 보고서 Judge와 조사 Judge를 섞지 않는다.
 export class PacketPanel{
   constructor(onChange=()=>{}){
-    this.onChange=onChange;this.epoch=new RequestEpoch();this.key=null;this.view=null;this.candidates=0;this.error='';this.loading=false;this.archive=false;this.hasReview=false;this.hasSnapshot=false;
+    this.onChange=onChange;this.epoch=new RequestEpoch();this.key=null;this.view=null;this.candidates=0;this.error='';this.loading=false;this.archive=false;this.hasReview=false;this.hasSnapshot=false;this.unsupported=false;
     this.render();
   }
   // 저장 요청에 쓸 정보. 연결 검사를 통과한 묶음만 sha를 돌려준다.
@@ -21,11 +21,12 @@ export class PacketPanel{
   setArchived(view,hasReview){
     this.clear();this.archive=true;this.hasSnapshot=true;this.hasReview=hasReview;this.key='archive';
     try{this.view=view?assertPacketView(view):null;}catch(error){this.view=null;this.error=error.message;}
+    if(this.unsupported&&!this.view&&!this.error)this.hasSnapshot=false;   // 조사 묶음 기능이 없는 백엔드의 저장본은 카드를 숨긴다
     this.render();this.onChange();
   }
   // 현재 조회(스냅샷)와 초안(reviewId)이 바뀔 때만 다시 묻는다.
   async sync(payload,reviewId,archive=false){
-    if(archive)return;
+    if(archive||this.unsupported)return;
     const snapshotId=payload?.reviewSnapshotId;
     if(isFixture()||!snapshotId||payload.history){if(this.key!==null||this.archive)this.clear();else this.render();return;}
     const key=`${snapshotId}:${reviewId||''}`;if(key===this.key)return;
@@ -40,6 +41,8 @@ export class PacketPanel{
       this.view=result.packet;this.candidates=result.candidates;this.error='';
     }catch(error){
       if(!this.epoch.current(token)||error.name==='AbortError')return;
+      // 이 백엔드에 조사 묶음 조회 기능이 없으면(404/405) 오류로 보이지 않게 카드를 숨기고 다시 묻지 않는다.
+      if(endpointMissing(error)){this.unsupported=true;this.view=null;this.candidates=0;this.error='';this.key=null;this.hasSnapshot=false;return;}
       this.view=null;this.candidates=0;this.error=error.code?classifyError(error).message:error.message;
     }finally{
       if(this.epoch.current(token)){this.loading=false;this.render();this.onChange();}

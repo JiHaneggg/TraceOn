@@ -46,6 +46,14 @@ export function assertPacketResponse(result, snapshotId) {
   return result;
 }
 
+// 이 백엔드에 조사 묶음 조회 기능이 없는 경우(Spring 기본 404/405). 앱의 오류 코드는 snake_case라서 구분된다.
+// 이때는 오류가 아니라 '이 환경은 조사 묶음을 제공하지 않음'이므로 카드를 숨긴다.
+export function endpointMissing(error) {
+  if (![404, 405].includes(error?.status)) return false;
+  const code = String(error?.code || '');
+  return code === 'http_404' || code === 'http_405' || !/^[a-z][a-z0-9_]*$/.test(code);
+}
+
 // 저장에 연결할 수 있는 묶음인가. 연결 검사에서 오류가 난 묶음은 보여 주기만 한다.
 export function packetUsable(view) {
   return Boolean(view) && !view.link?.error && view.link?.snapshotMatched === true;

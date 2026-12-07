@@ -132,3 +132,12 @@ test('saved analysis has no judgeState: Judge stage follows the saved review.jud
   const stages=pipelineStages({graph:true,archive:true,result:saved({decisionStatus:'not_judged'})});
   assert.equal(stages.find(stage=>stage.key==='judge').text,'모델 판정 미완료');
 });
+
+test('Judge stage before a draft exists: connected stack says "초안 준비 후", not "미연동"',()=>{
+  const judgeRow=input=>pipelineStages(input).find(stage=>stage.key==='judge');
+  assert.deepEqual([judgeRow({graph:true}).state,judgeRow({graph:true}).text],['na','미연동']);                       // 예시 모드(백엔드 없음)
+  assert.deepEqual([judgeRow({graph:true,judgeConnected:true}).state,judgeRow({graph:true,judgeConnected:true}).text],['idle','초안 준비 후']);
+  assert.equal(judgeRow({graph:true,judgeConnected:true,pending:true}).text,'대기');
+  assert.equal(judgeRow({graph:true,archive:true,judgeConnected:true}).text,'초안 없음');                          // 초안 없는 저장본
+  assert.equal(judgeRow({graph:true,archive:true}).text,'미연동');
+});

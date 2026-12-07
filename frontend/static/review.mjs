@@ -128,7 +128,7 @@ export class ReviewPanel{
   // reveal=true: 결과가 막 도착했을 때만, 실제 결과를 단계 순서대로 켜 보여 준다(진행률을 꾸며내지 않는다).
   renderPipeline(reveal=false){
     const list=$('review-pipeline');list.replaceChildren();list.classList.toggle('reveal',reveal);
-    for(const [index,stage] of pipelineStages({graph:!!this.payload,archive:!!this.archive,pending:this.pending&&!this.pendingJudge,pendingJudge:this.pendingJudge,judgeFailed:this.judgeFailed,failed:this.failed,result:this.result,counts:this.pipelineCounts(),humanReview:this.payload?.history?.humanReview,hasPacket:Boolean(this.payload?.history?.agentPacketSha256)}).entries()){
+    for(const [index,stage] of pipelineStages({graph:!!this.payload,archive:!!this.archive,pending:this.pending&&!this.pendingJudge,pendingJudge:this.pendingJudge,judgeFailed:this.judgeFailed,failed:this.failed,result:this.result,counts:this.pipelineCounts(),humanReview:this.payload?.history?.humanReview,hasPacket:Boolean(this.payload?.history?.agentPacketSha256),judgeConnected:!isFixture()}).entries()){
       const li=el('li');li.dataset.state=stage.state;li.dataset.stage=stage.key;li.style.setProperty('--i',index);
       li.append(el('i','stage-mark'),el('b','',stage.label),el('span','',stage.text));if(stage.detail)li.append(el('small','',stage.detail));list.append(li);
     }

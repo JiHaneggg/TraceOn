@@ -70,7 +70,7 @@ export const STATE_MARK = {idle: '○', running: '', done: '✓', held: '!', rej
 // Five-step chain shown above the draft: graph → evidence/draft → automatic check → Judge → human review.
 // Evidence preparation and the automatic check are one server request, so while it runs both show "진행 중".
 // counts: {facts, citations, checksPassed, checksTotal, graphEdges} — 화면이 응답에서 센 값. 없으면 설명 줄을 생략한다.
-export function pipelineStages({graph = false, archive = false, pending = false, pendingJudge = false, judgeFailed = false, failed = false, result = null, counts = {}, humanReview = null, hasPacket = false} = {}) {
+export function pipelineStages({graph = false, archive = false, pending = false, pendingJudge = false, judgeFailed = false, failed = false, result = null, counts = {}, humanReview = null, hasPacket = false, judgeConnected = false} = {}) {
   let evidence = 'idle', check = 'idle', human = 'idle';
   let judge = judgeStage(result, {pendingJudge, archive});
   if (pending) { evidence = 'running'; check = 'running'; }
@@ -81,7 +81,11 @@ export function pipelineStages({graph = false, archive = false, pending = false,
     check = state.abstained ? 'held' : state.valid ? 'done' : 'rejected';
     human = check === 'rejected' ? 'idle' : 'waiting';
   }
-  if (!result) judge = {state: 'na', note: pending ? '대기' : '미연동'};
+  // Judge가 연결된 환경(실제 API)에서는 초안을 준비하기 전의 Judge를 '미연동'이 아니라 '초안 준비 후'로 보여 준다.
+  if (!result) {
+    if (judgeConnected && !archive) judge = {state: 'idle', note: pending ? '대기' : '초안 준비 후'};
+    else judge = {state: 'na', note: archive && judgeConnected ? '초안 없음' : pending ? '대기' : '미연동'};
+  }
   else if (judgeFailed && !result.judge) judge = {state: 'failed', note: '판정 실패 · 다시 실행'};
   // 초안 없이 조사 묶음만 저장한 결정도 사람 검토 단계에 보여 준다(문구는 '초안' 없이).
   const decided = Boolean(result) || hasPacket;
