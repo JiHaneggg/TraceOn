@@ -1,0 +1,16 @@
+/* 에이전트 조사 묶음 카드. 검토 초안 카드와 같은 모양을 쓰고 몇 가지만 더한다. */
+.packet-card{margin-top:19px;border:1px solid var(--line);border-radius:8px;background:#fff;overflow:hidden;box-shadow:var(--shadow);scroll-margin-top:16px}
+.packet-card[hidden]{display:none}
+.packet-body{padding:16px 22px 20px;display:grid;gap:12px;min-width:0}
+.packet-note{margin:0;padding:10px 12px;border:1px solid #d8e2d4;border-radius:6px;background:#f4f8f1;color:#4d6a56;font-size:12px;line-height:1.7}
+.packet-group{margin:0;padding:12px 14px;border:1px solid #e3e9dd;border-radius:7px;background:#fbfcf8}
+.packet-group h4,.packet-group summary{margin:0 0 6px;font-size:13px;color:#31574a}
+.packet-group summary{cursor:pointer;margin:0}
+.packet-lines{margin:8px 0 0;padding-left:18px;display:grid;gap:7px;font-size:12px;line-height:1.7;color:#3d5247;overflow-wrap:anywhere}
+.packet-quote{list-style:none;margin-left:-18px;padding:8px 10px;border-left:3px solid #c9d8c1;background:#f3f7ef;color:#566a5c}
+.packet-ids{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.packet-ids code{font:10px/1.5 Consolas,'Malgun Gothic',monospace;padding:1px 5px;border-radius:3px;background:#eef2e8;color:#6b7d5f;overflow-wrap:anywhere}
+.packet-judge{margin:0}
+.human-review-hint{grid-column:1/-1;margin:0;font-size:11px;line-height:1.7;color:#7a6a4f}
+.human-review-hint[hidden]{display:none}
+@media(max-width:760px){.packet-body{padding:14px}}

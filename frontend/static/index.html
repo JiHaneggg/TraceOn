@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ko">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="description" content="TraceOn 거래 관계와 근거 경로를 확인하는 로컬 그래프 분석 화면"><title>TraceOn · 거래 관계 분석</title><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/review.css"><link rel="stylesheet" href="/expansion.css"><link rel="stylesheet" href="/history.css"><link rel="stylesheet" href="/demo.css"><script defer src="/vendor/cytoscape.min.js"></script><script type="module" src="/app.mjs"></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="description" content="TraceOn 거래 관계와 근거 경로를 확인하는 로컬 그래프 분석 화면"><title>TraceOn · 거래 관계 분석</title><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/review.css"><link rel="stylesheet" href="/expansion.css"><link rel="stylesheet" href="/history.css"><link rel="stylesheet" href="/demo.css">
+<link rel="stylesheet" href="/status.css"><link rel="stylesheet" href="/packet.css"><script defer src="/vendor/cytoscape.min.js"></script><script type="module" src="/app.mjs"></script></head>
 <body>
 <div class="shell">
   <nav class="rail" aria-label="주 메뉴"><a class="brand" href="/" aria-label="TraceOn 홈">T<span></span></a><div class="rail-separator"></div><div class="rail-active" aria-label="거래 관계 분석"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18M6 6h12M6 18h12"/><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/></svg><span>관계 분석</span></div><button id="help-open" class="rail-help" aria-label="화면 사용 안내">?</button><span class="rail-foot">TRACE<span>ON</span></span></nav>
@@ -21,6 +22,7 @@
           <legend>사람 검토 결과</legend>
           <label>결정<select id="human-review-decision"><option value="">결정 없이 저장</option><option value="approved">초안 승인</option><option value="revision_requested">수정 요청</option><option value="rejected">초안 반려</option></select></label>
           <label>검토 사유<textarea id="human-review-note" maxlength="500" rows="2"></textarea></label>
+          <p id="human-review-hint" class="human-review-hint" hidden></p>
         </fieldset>
         <p id="history-message" class="history-message" role="status">초안을 준비한 뒤 저장하면 인용 원문도 함께 보관합니다.</p><div id="history-list" class="history-list"></div><button id="history-more" class="text-button" hidden>이력 더 보기</button>
         <div id="history-view" class="history-view" hidden><strong id="history-view-text"></strong><p id="human-review-archived" hidden></p><div><button id="history-live" class="button secondary">현재 자료로 새 분석</button></div></div>
@@ -39,7 +41,7 @@
           <div id="pattern-picker" class="pattern-picker" aria-label="분석할 탐지 패턴 선택"></div>
           <div id="flow-summary" class="flow-summary" aria-live="polite"></div>
           <div class="graph-filters"><div class="filter-group"><label>연결 범위<select id="hops"><option value="1">1홉</option><option value="2" selected>2홉</option><option value="3">3홉</option></select></label><label>이전 기간<select id="days"><option value="1">1일</option><option value="3">3일</option><option value="7" selected>7일</option></select></label></div><button id="labels" class="text-button" aria-pressed="true">전체 금액</button></div>
-          <div class="graph-stage"><div id="graph" role="img" aria-label="계좌 간 송금 방향과 근거 경로. 아래 거래 표에서도 상세 정보를 선택할 수 있습니다."></div><div class="graph-controls"><button id="zoom-in" aria-label="그래프 확대">+</button><button id="zoom-out" aria-label="그래프 축소">−</button><button id="fit" aria-label="그래프 전체 맞춤" title="전체 맞춤">⛶</button><button id="layout" aria-label="그래프 다시 정렬" title="다시 정렬">↻</button></div><div id="graph-overlay" class="graph-overlay"><div class="loader"></div><strong id="overlay-title">거래 관계를 확인하고 있습니다</strong><p id="overlay-message">계좌와 송금 경로 응답을 불러옵니다.</p></div><span class="graph-watermark">TRACE / RELATIONSHIP EXPLORER</span></div>
+          <div class="graph-stage"><div id="graph" role="img" aria-label="계좌 간 송금 방향과 근거 경로. 아래 거래 표에서도 상세 정보를 선택할 수 있습니다."></div><div class="graph-controls"><button id="zoom-in" aria-label="그래프 확대">+</button><button id="zoom-out" aria-label="그래프 축소">−</button><button id="fit" aria-label="그래프 전체 맞춤" title="전체 맞춤">⛶</button><button id="layout" aria-label="그래프 다시 정렬" title="다시 정렬">↻</button></div><div id="graph-overlay" class="graph-overlay"><div class="loader"></div><strong id="overlay-title">거래 관계를 확인하고 있습니다</strong><p id="overlay-message">계좌와 송금 경로 응답을 불러옵니다.</p><p id="overlay-wait" class="overlay-wait" hidden></p><div id="overlay-actions" class="overlay-actions"></div></div><span class="graph-watermark">TRACE / RELATIONSHIP EXPLORER</span></div>
           <div class="graph-legend"><span><i class="legend-line target"></i>대상 거래</span><span><i class="legend-line evidence"></i>탐지 근거</span><span><i class="legend-line"></i>주변 거래</span><span><i class="legend-line added"></i>이번 추가 거래</span><span id="visible-count" class="visible-count">—</span></div>
           <div id="graph-notice" class="graph-notice">계좌나 송금선을 선택하면 오른쪽에서 원본 정보를 확인할 수 있습니다.</div>
           <section class="account-expansion" aria-label="선택 계좌 추가 조회">
@@ -55,7 +57,7 @@
       </div>
       <section id="review-card" class="review-card" aria-label="RAG 근거와 검토 초안">
         <div class="review-heading"><div><span class="section-kicker">GROUNDED REVIEW</span><h3>RAG 근거와 검토 초안</h3><p id="review-focus">거래를 선택해 주세요.</p></div><button id="review-prepare" class="button secondary" disabled>근거·초안 준비</button></div>
-        <div class="review-stage"><span id="review-state" class="review-state">근거 확인 대기</span><span>거래 사실 대조 → 인용·원문 확인 → 검토 초안</span></div>
+        <div class="review-stage"><span id="review-state" class="review-state">근거 확인 대기</span><span>거래 사실 대조 → 인용·원문 확인 → 검토 초안</span></div><ol id="review-pipeline" class="review-pipeline" aria-label="검토 진행 단계"></ol><div id="review-wait" class="review-wait" role="status" hidden><span class="loader small"></span><span id="review-wait-text"></span><button id="review-cancel" class="review-link" type="button">취소</button></div>
         <p id="review-error" class="review-warning" role="alert" hidden></p><button id="review-refresh-source" class="button secondary review-refresh-source" hidden>거래 다시 조회</button><p id="review-empty" class="review-empty">거래를 조회한 뒤 관련 근거를 확인할 수 있습니다.</p>
         <div id="review-content" hidden><div class="review-boundary"><strong id="review-boundary"></strong><span>사람 검토 필수 · 제출용 최종 STR이 아닙니다.</span><small id="review-generation"></small></div>
           <p class="review-scope-note">선택 경로의 관련 근거를 우선 표시합니다. 초안은 현재 조회 그래프와 전체 룰 결과를 포함합니다.</p>
@@ -68,6 +70,10 @@
           <section id="review-judge-result" class="review-panel" aria-live="polite" hidden></section>
           <details class="review-identities"><summary>분석·문서 버전 확인</summary><pre id="review-identities"></pre></details>
         </div>
+      </section>
+      <section id="packet-card" class="packet-card" aria-label="에이전트 조사 결과" hidden>
+        <div class="review-heading"><div><span class="section-kicker">AGENT INVESTIGATION</span><h3>에이전트 조사 결과</h3><p>보고서 Judge와 별개로 조사한 체크리스트·유형 가설·근거입니다.</p></div><span id="packet-state" class="review-state">조사 묶음 확인 중</span></div>
+        <div id="packet-body" class="packet-body" aria-live="polite"></div>
       </section>
       <section class="detail-card"><div class="detail-tabs" role="tablist" aria-label="상세 보기"><button id="transactions-tab" role="tab" aria-selected="true" aria-controls="transactions-panel" class="active">거래 내역 <span id="table-count">—</span></button><button id="findings-tab" role="tab" aria-selected="false" aria-controls="findings-panel">탐지 패턴과 근거 <span id="findings-count">—</span></button><span class="detail-source">원본 거래 기준</span></div>
         <div id="transactions-panel" role="tabpanel" aria-labelledby="transactions-tab"><div class="table-toolbar"><span>거래를 선택하면 그래프의 해당 송금선이 강조됩니다.</span><label><input id="only-evidence" type="checkbox">탐지 근거만</label></div><div class="table-scroll"><table><thead><tr><th>거래 ID</th><th>원본 시각</th><th>보내는 계좌</th><th>받는 계좌</th><th class="amount-cell">송금액</th><th>구분</th></tr></thead><tbody id="transactions-body"><tr><td colspan="6" class="empty-note">조회 대기 중입니다.</td></tr></tbody></table></div><div class="table-pagination"><span id="table-range">—</span><div><button id="previous-page" class="text-button" disabled>이전</button><button id="next-page" class="text-button" disabled>다음</button></div></div></div>
