@@ -1,0 +1,4 @@
+# Only for the FastRP embedding experiment (fastrp_embeddings.py, check_embeddings.py).
+# These pins have Windows wheels up to Python 3.13, not 3.14.
+numpy==2.2.4
+scipy==1.15.2
