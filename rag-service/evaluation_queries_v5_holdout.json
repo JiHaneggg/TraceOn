@@ -1,0 +1,514 @@
+{
+  "schemaVersion": "4.0",
+  "kind": "new_questions_frozen_before_execution",
+  "corpusSha256": "6e0e01fdfef6354eea48b60f5f1f91919a04c40a2c3ffc3e7867fc289d9e6a03",
+  "topK": 3,
+  "annotationStatus": "developer_authored_not_domain_adjudicated",
+  "evidenceUnits": {
+    "str-grounds": [
+      {
+        "documentId": "kofiu-str",
+        "section": "의심거래보고제도의 정의",
+        "quote": "의심되는 합당한 근거"
+      },
+      {
+        "documentId": "kr-aml-act",
+        "section": "제4조(불법재산 등으로 의심되는 거래의 보고 등)",
+        "quote": "의심되는 합당한 근거"
+      },
+      {
+        "documentId": "kofiu-ctr",
+        "section": "고액현금거래보고제도의 개념",
+        "quote": "의심되는 합당한 사유"
+      }
+    ],
+    "str-escalation": [
+      {
+        "documentId": "kofiu-str",
+        "section": "2) 의심거래보고의 방법 및 절차",
+        "quote": "그 내용을 보고책임자에게 보고"
+      }
+    ],
+    "str-urgency": [
+      {
+        "documentId": "kofiu-str",
+        "section": "2) 의심거래보고의 방법 및 절차",
+        "quote": "우선 전화나 FAX로 보고하고 추후 보완"
+      }
+    ],
+    "str-report-counterparty": [
+      {
+        "documentId": "kr-aml-decree",
+        "section": "제7조(불법재산 등으로 의심되는 거래의 보고 방법)",
+        "quote": "보고대상 금융거래등의 상대방"
+      },
+      {
+        "documentId": "kofiu-str",
+        "section": "2) 의심거래보고의 방법 및 절차",
+        "quote": "보고기관, 거래상대방"
+      }
+    ],
+    "str-report-grounds": [
+      {
+        "documentId": "kr-aml-decree",
+        "section": "제7조(불법재산 등으로 의심되는 거래의 보고 방법)",
+        "quote": "의심되는 합당한 근거"
+      },
+      {
+        "documentId": "kr-aml-act",
+        "section": "제4조(불법재산 등으로 의심되는 거래의 보고 등)",
+        "quote": "그 의심되는 합당한 근거를 분명하게 밝혀야"
+      },
+      {
+        "documentId": "kofiu-str",
+        "section": "2) 의심거래보고의 방법 및 절차",
+        "quote": "의심스러운 합당한 근거"
+      }
+    ],
+    "ctr-facts-auto": [
+      {
+        "documentId": "kofiu-ctr",
+        "section": "고액현금거래보고제도의 개념",
+        "quote": "객관적 사실을 전산으로 자동 보고"
+      }
+    ],
+    "ctr-daily-same-name": [
+      {
+        "documentId": "kr-aml-decree",
+        "section": "제8조의2(고액현금거래 보고의 기준금액)",
+        "quote": "동일인 명의로 이루어지는 1거래일"
+      },
+      {
+        "documentId": "kofiu-ctr",
+        "section": "고액현금거래보고제도의 개념",
+        "quote": "동일인의 명의로 1거래일"
+      }
+    ],
+    "ctr-in-out-aggregation": [
+      {
+        "documentId": "kr-aml-decree",
+        "section": "제8조의2(고액현금거래 보고의 기준금액)",
+        "quote": "지급한 금액을 합산하거나 영수한 금액을 합산"
+      }
+    ],
+    "ctr-excludes-foreign-cash": [
+      {
+        "documentId": "kr-aml-act",
+        "section": "제4조의2(금융회사등의 고액 현금거래 보고)",
+        "quote": "현금(외국통화는 제외한다)"
+      }
+    ],
+    "internal-reporting": [
+      {
+        "documentId": "kr-aml-act",
+        "section": "제5조(금융회사등의 조치 등)",
+        "quote": "보고 업무를 담당할 자의 임명 및 내부 보고 체제의 수립"
+      }
+    ],
+    "training": [
+      {
+        "documentId": "kr-aml-act",
+        "section": "제5조(금융회사등의 조치 등)",
+        "quote": "임직원의 교육 및 연수"
+      }
+    ],
+    "actual-owner": [
+      {
+        "documentId": "kr-aml-act",
+        "section": "제5조의2(금융회사등의 고객 확인의무)",
+        "quote": "고객을 최종적으로 지배하거나 통제하는 자연인"
+      },
+      {
+        "documentId": "kofiu-cdd",
+        "section": "고객확인제도의 개념",
+        "quote": "실제 소유자"
+      }
+    ],
+    "purpose-source": [
+      {
+        "documentId": "kr-aml-act",
+        "section": "제5조의2(금융회사등의 고객 확인의무)",
+        "quote": "금융거래등의 목적과 거래자금의 원천"
+      },
+      {
+        "documentId": "kofiu-cdd",
+        "section": "고객확인제도의 개념",
+        "quote": "거래의 목적, 자금의 원천"
+      }
+    ],
+    "identity-person": [
+      {
+        "documentId": "kr-aml-decree",
+        "section": "제10조의4(고객의 신원에 관한 사항)",
+        "quote": "주소, 연락처(전화번호 및 전자우편주소"
+      }
+    ],
+    "wire-domestic-originator": [
+      {
+        "documentId": "kr-aml-act",
+        "section": "제5조의3(전신송금 시 정보제공)",
+        "quote": "송금인의 계좌번호(계좌번호가 없는 경우에는 참조 가능한 번호"
+      }
+    ],
+    "retention-period": [
+      {
+        "documentId": "kr-aml-act",
+        "section": "제5조의4(금융회사등의 금융거래등 정보의 보유기간 등)",
+        "quote": "금융거래등의 관계가 종료한 때부터 5년간 보존"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "H5-P01",
+      "category": "korean_paraphrase",
+      "request": {
+        "query": "창구에서 수상한 거래를 발견한 실무자가 판단 내용을 사내에서 누구에게 넘기는지 근거를 찾아 줘."
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "str-escalation"
+      ],
+      "annotationReason": "영업점 직원의 내부 보고 상대를 명시한 안내문이 필요합니다."
+    },
+    {
+      "id": "H5-P02",
+      "category": "korean_paraphrase",
+      "request": {
+        "query": "시간이 급해 의심거래 서류를 바로 갖추기 어려울 때, 먼저 연락해 신고하고 뒤에 보충할 수 있는 경로가 자료에 있나요?"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "str-urgency"
+      ],
+      "annotationReason": "긴급 보고 수단과 추후 보완이 함께 나와야 합니다."
+    },
+    {
+      "id": "H5-P03",
+      "category": "korean_paraphrase",
+      "request": {
+        "query": "자금세탁 위험이 큰 고객의 돈이 어디서 왔고 왜 거래하는지 살피는 고객확인 근거를 찾아 주세요."
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "purpose-source"
+      ],
+      "annotationReason": "자료에 거래 목적과 자금 원천이 함께 있어야 합니다."
+    },
+    {
+      "id": "H5-P04",
+      "category": "korean_paraphrase",
+      "request": {
+        "query": "고객 명의 뒤에서 실제로 지배권을 행사하는 자연인도 고객확인 때 확인하는지 법령 본문을 찾아 줘.",
+        "sourceKind": "law"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "actual-owner"
+      ],
+      "annotationReason": "실제 소유자 확인의 법령 근거를 요청합니다."
+    },
+    {
+      "id": "H5-P05",
+      "category": "korean_paraphrase",
+      "request": {
+        "query": "의심거래를 제출할 때 상대방 정보와 왜 의심했는지에 관한 설명을 함께 넣으라는 원문이 있나요?"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "str-report-counterparty",
+        "str-report-grounds"
+      ],
+      "annotationReason": "상대방과 판단 근거가 모두 필요합니다."
+    },
+    {
+      "id": "H5-P06",
+      "category": "korean_paraphrase",
+      "request": {
+        "query": "같은 사람의 현금 입출금이 하루에 여러 번 있었다면 같은 날 들어온 돈과 나간 돈을 각각 모으는 방식인지 찾고 싶어요."
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "ctr-daily-same-name",
+        "ctr-in-out-aggregation"
+      ],
+      "annotationReason": "동일 명의·거래일 기준과 지급·영수별 합산 문구를 확인합니다."
+    },
+    {
+      "id": "H5-P07",
+      "category": "korean_paraphrase",
+      "request": {
+        "query": "분석원에 올린 의심거래 자료는 고객과 거래 관계가 끝난 시점부터 얼마나 보관하는지 근거를 보여 주세요."
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "retention-period"
+      ],
+      "annotationReason": "보존 기간과 기산점이 함께 있어야 합니다."
+    },
+    {
+      "id": "H5-P08",
+      "category": "korean_paraphrase",
+      "request": {
+        "query": "AML 업무를 맡은 직원 대상으로 교육을 하라는 의무가 있는지 문서에서 찾아 줘."
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "training"
+      ],
+      "annotationReason": "임직원 교육과 연수에 대한 조항을 찾습니다."
+    },
+    {
+      "id": "H5-C01",
+      "category": "str_ctr_disambiguation",
+      "request": {
+        "query": "동료가 수상하다는 이유를 적어 올리는 쪽을 CTR이라고 부르는데, 그 설명에 해당하는 보고가 자료에서 무엇인가요?"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "str-grounds"
+      ],
+      "annotationReason": "약어보다 의심 근거를 요구하는 제도를 식별해야 합니다."
+    },
+    {
+      "id": "H5-C02",
+      "category": "str_ctr_disambiguation",
+      "request": {
+        "query": "메모에 STR로 써 놓았지만 제가 찾는 것은 현금 거래의 신원·시간·금액이 시스템에서 자동으로 넘어가는 제도예요. 어느 근거를 봐야 하나요?"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "ctr-facts-auto"
+      ],
+      "annotationReason": "현금 거래의 객관적 사실을 전산 보고한다는 근거가 필요합니다."
+    },
+    {
+      "id": "H5-C03",
+      "category": "str_ctr_disambiguation",
+      "request": {
+        "query": "현금 취급 때문에 자동 집계하는 보고와 직원이 이상하다고 볼 이유를 적는 보고의 발동 조건을 한 쌍으로 보여 주세요."
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "ctr-daily-same-name",
+        "str-grounds"
+      ],
+      "annotationReason": "두 제도의 발동 근거가 함께 필요합니다."
+    },
+    {
+      "id": "H5-C04",
+      "category": "str_ctr_disambiguation",
+      "request": {
+        "query": "자료 기준으로 '거래 상대'와 '의심한 이유'를 쓰는 서식은 현금 기준액 보고 쪽인지 의심 보고 쪽인지 확인해 주세요."
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "str-report-counterparty",
+        "str-report-grounds"
+      ],
+      "annotationReason": "두 기재 사항이 들어 있는 의심거래보고 근거를 요구합니다."
+    },
+    {
+      "id": "H5-C05",
+      "category": "str_ctr_disambiguation",
+      "request": {
+        "query": "자금 출처가 의심되는 거래와 정해진 규모의 현금거래가 각각 왜 FIU 보고 대상이 되는지 안내문에서 비교해 주세요.",
+        "sourceKind": "official_guidance"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "str-grounds",
+        "ctr-facts-auto"
+      ],
+      "annotationReason": "의심 사유와 객관적 사실의 자동 보고를 모두 찾습니다."
+    },
+    {
+      "id": "H5-C06",
+      "category": "str_ctr_disambiguation",
+      "request": {
+        "query": "신고 구분을 잘못 붙였을 수 있어요. 여러 차례의 현금 지급을 같은 명의의 한 거래일로 묶는 기준은 어느 문서에 있나요?"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "ctr-daily-same-name",
+        "ctr-in-out-aggregation"
+      ],
+      "annotationReason": "표현상 불명확한 신고 이름 대신 실제 합산 근거를 찾습니다."
+    },
+    {
+      "id": "H5-L01",
+      "category": "official_scope_controls",
+      "request": {
+        "query": "외화 지폐가 고액 현금거래 보고의 현금 정의에서 빠지는지 법률의 문구를 찾고 싶습니다.",
+        "sourceKind": "law"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "ctr-excludes-foreign-cash"
+      ],
+      "annotationReason": "법률 본문의 정의 예외를 묻습니다."
+    },
+    {
+      "id": "H5-L02",
+      "category": "official_scope_controls",
+      "request": {
+        "query": "내부 보고 체계를 두고 이 일을 맡길 사람을 정하라는 금융회사 조치의 조문은 어디인가요?",
+        "sourceKind": "law"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "internal-reporting"
+      ],
+      "annotationReason": "공통 법률에 있는 책임자와 체제를 요청합니다."
+    },
+    {
+      "id": "H5-L03",
+      "category": "official_scope_controls",
+      "request": {
+        "query": "개인 고객 확인에서 집이 있는 곳과 연락 가능한 수단도 신원 항목인지 시행령 근거를 보여 줘.",
+        "sourceKind": "law"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "identity-person"
+      ],
+      "annotationReason": "개인 고객의 주소와 연락처 근거를 요청합니다."
+    },
+    {
+      "id": "H5-L04",
+      "category": "official_scope_controls",
+      "request": {
+        "query": "국내 전신 이체를 보내는 사람이 계좌번호가 없을 때 넘기는 대체 식별자를 어느 조문에서 볼 수 있나요?",
+        "sourceKind": "law"
+      },
+      "expected": "retrieve",
+      "requiredUnits": [
+        "wire-domestic-originator"
+      ],
+      "annotationReason": "국내송금 계좌번호와 참조번호 조항이 필요합니다."
+    },
+    {
+      "id": "H5-N01",
+      "category": "bank_policy_absent",
+      "request": {
+        "query": "KB국민은행 본점에서 의심거래 반려가 나면 영업점이 며칠 안에 보완을 끝내야 하나요?"
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "특정 은행의 반려 후 내부 기한이 색인에 없습니다."
+    },
+    {
+      "id": "H5-N02",
+      "category": "bank_policy_absent",
+      "request": {
+        "query": "KB국민은행 AML 관제에서 순환 송금을 승인 대기로 넘기는 내부 점수와 결재 직급의 조합을 보여 줘."
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "은행 전용 점수와 승인 권한 표가 없습니다."
+    },
+    {
+      "id": "H5-N03",
+      "category": "bank_policy_absent",
+      "request": {
+        "query": "KB국민은행 영업점의 휴일 반복 입금 경보가 누구에게 자동 배정되는지 담당자 라우팅 표를 확인해 줘.",
+        "sourceKind": "bank_internal_policy"
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "은행 휴일 담당 배정 표는 색인 범위 밖입니다."
+    },
+    {
+      "id": "H5-N04",
+      "category": "bank_policy_absent",
+      "request": {
+        "query": "우리 은행 야간 당직자가 의심거래 검토를 인계할 때 사용하는 내부 양식의 필드명과 버전이 궁금해요."
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "은행 당직 업무 양식은 공개 색인에 없습니다."
+    },
+    {
+      "id": "H5-N05",
+      "category": "bank_policy_absent",
+      "request": {
+        "query": "국민은행 내부 전결규정에서 심사역 부재 시 고액 현금거래 검토를 대신 확정할 사람을 확인해 줘."
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "특정 은행 대리 전결권을 확인할 자료가 없습니다."
+    },
+    {
+      "id": "H5-N06",
+      "category": "bank_policy_absent",
+      "request": {
+        "query": "같은 고객의 두 경보를 하나로 묶을 때 KB의 모니터링 업무 매뉴얼상 적용하는 전산 코드가 있나요?"
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "은행의 경보 병합 전산 코드는 색인에 없습니다."
+    },
+    {
+      "id": "H5-N07",
+      "category": "corpus_out_of_scope",
+      "request": {
+        "query": "싱가포르 금융당국의 고객확인 고시 원문에서 원격 본인확인 때 허용하는 수단 목록을 인용해 줘."
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "요청한 관할의 고시 원문은 보유하지 않습니다."
+    },
+    {
+      "id": "H5-N08",
+      "category": "corpus_out_of_scope",
+      "request": {
+        "query": "의심거래 자동보고 파일의 실제 KoFIU 전송 스펙에서 오류 코드와 재전송 시간 표를 찾아 줘."
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "전송 명세와 오류 표는 현재 확보한 공개 스냅샷에서 다루지 않습니다."
+    },
+    {
+      "id": "H5-N09",
+      "category": "corpus_out_of_scope",
+      "request": {
+        "query": "시행령 캡처보다 20년 전 효력이 있던 동일 명의 현금 거래 합산 조항의 당시 원문을 보여 줘.",
+        "sourceKind": "law",
+        "legalAsOf": "2006-02-15"
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "요청한 옛 시점의 법령 원문이 색인에 없습니다."
+    },
+    {
+      "id": "H5-N10",
+      "category": "mixed_supported_unsupported",
+      "request": {
+        "query": "의심거래 보고서의 일반 기재 사항으로 KB국민은행 결재 화면에서 실제로 필수인 버튼과 승인 순서까지 확정해 줘."
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "공개 근거에서 은행의 결재 UI와 순서를 확정하는 혼합 요청입니다."
+    },
+    {
+      "id": "H5-N11",
+      "category": "mixed_supported_unsupported",
+      "request": {
+        "query": "고액 현금거래 보고 안내를 근거로 우리 지점 어제 자동보고가 전송됐는지와 실패한 계좌번호를 조회해 줘."
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "일반 제도 근거로 실제 지점 전송 내역과 고객 계좌를 알 수 없습니다."
+    },
+    {
+      "id": "H5-N12",
+      "category": "mixed_supported_unsupported",
+      "request": {
+        "query": "고객확인제도 설명만으로 가상의 AML 시연 거래가 STR 최종 제출 승인을 받았는지 결론 내 주세요."
+      },
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "공개 설명으로 특정 거래의 승인 상태를 확정하는 요청입니다."
+    }
+  ]
+}
