@@ -51,6 +51,7 @@ venv/
 data/raw/
 data/processed/
 data/import/
+data/agent-packets/
 *.parquet
 *.pkl
 *.joblib

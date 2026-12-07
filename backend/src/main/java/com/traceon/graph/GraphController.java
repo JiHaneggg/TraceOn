@@ -43,6 +43,10 @@ public class GraphController {
     @PostMapping("/review/verify") public Object verify(@RequestBody byte[] raw,HttpServletRequest request){query(request,Set.of(),Set.of());var b=body(raw,"reviewId");return reviews.verify(field(b,"reviewId"));}
     @PostMapping("/review/judge") public Object judge(@RequestBody byte[] raw,HttpServletRequest request){query(request,Set.of(),Set.of());var b=body(raw,"reviewId");return reviews.judge(field(b,"reviewId"));}
     @GetMapping("/review/judge") public Object judgeStatus(HttpServletRequest request){var q=query(request,Set.of("reviewId"),Set.of("reviewId"));return reviews.judgeStatus(q.get("reviewId"));}
+    @GetMapping("/review/packet") public Object packet(HttpServletRequest request) {
+        var q=query(request,Set.of("snapshotId","reviewId"),Set.of("snapshotId"));
+        return history.bounded(()->history.packetFor(q.get("snapshotId"),q.get("reviewId")));
+    }
     @PostMapping("/review/fact") public Object fact(@RequestBody byte[] raw,HttpServletRequest request){query(request,Set.of(),Set.of());var b=body(raw,"reviewId","factId");return reviews.fact(field(b,"reviewId"),field(b,"factId"));}
     @GetMapping("/review/citation") public Object citation(HttpServletRequest request){var q=query(request,Set.of("reviewId","chunkId"),Set.of("reviewId","chunkId"));return reviews.citation(q.get("reviewId"),q.get("chunkId"));}
     @GetMapping("/review/download") public ResponseEntity<byte[]> reviewDownload(HttpServletRequest request) {
@@ -57,13 +61,16 @@ public class GraphController {
         Map<String,Object> b;
         try {
             b=parse(raw);
-            if(!b.keySet().equals(Set.of("snapshotId","reviewId"))
-                    && !b.keySet().equals(Set.of("snapshotId","reviewId","humanReview"))) throw invalid();
+            // snapshotId·reviewId는 필수, humanReview·packetSha256은 선택.
+            if(!b.keySet().containsAll(Set.of("snapshotId","reviewId"))
+                    || !Set.of("snapshotId","reviewId","humanReview","packetSha256").containsAll(b.keySet())) throw invalid();
         } catch(RuntimeException ex) { throw invalid(); }
         String snapshot=field(b,"snapshotId"), review=b.get("reviewId")==null?null:field(b,"reviewId");
-        if(!b.containsKey("humanReview"))return history.bounded(()->history.save(snapshot,review));
-        var decision=HistoryService.reviewDecision(b.get("humanReview"));
-        return history.bounded(()->history.save(snapshot,review,decision));
+        String packet=null;
+        if(b.containsKey("packetSha256")){packet=field(b,"packetSha256");if(!AgentPackets.validId(packet))throw invalid();}
+        var decision=b.containsKey("humanReview")?HistoryService.reviewDecision(b.get("humanReview")):null;
+        String packetId=packet;
+        return history.bounded(()->history.save(snapshot,review,decision,packetId));
     }
     @GetMapping("/history") public Object listing(HttpServletRequest request){var q=query(request,Set.of("cursor"),Set.of());return history.bounded(()->history.listing(q.get("cursor")));}
     @GetMapping("/history/open") public Object open(HttpServletRequest request){var q=query(request,Set.of("historyId"),Set.of("historyId"));return history.bounded(()->history.open(q.get("historyId")));}
