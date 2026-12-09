@@ -109,11 +109,21 @@ public class AgentPackets {
 
     /**
      * Links a packet to the saved snapshot and, if present, the Spring draft.
-     * With a Spring draft, approval follows Spring's own verification. Without one, approval is refused
-     * and the other decisions must be in the packet's allowedDecisions (decision B in the design doc).
+     * Every decision must be in the packet's allowedDecisions, and approval also needs a draft that Spring
+     * itself verified (decision B in the design doc). A packet whose Judge held or failed allows no approval,
+     * even when a Spring draft exists.
      */
     static Map<String,Object> link(Packet packet,Map<String,Object> graph,Map<String,Object> ruleResult,
             Map<String,Object> review,String decision) {
+        return link(packet,graph,ruleResult,review,decision,true);
+    }
+
+    /**
+     * strict=false re-checks an archived entry with the rule it was saved under: entries saved before
+     * 2026-12-09 checked allowedDecisions only when there was no Spring draft, and must still open.
+     */
+    private static Map<String,Object> link(Packet packet,Map<String,Object> graph,Map<String,Object> ruleResult,
+            Map<String,Object> review,String decision,boolean strict) {
         if(!sameSnapshot(packet,graph,ruleResult))
             throw new ApiException(409,"packet_snapshot_mismatch","조사 묶음이 현재 그래프·룰 결과와 다른 조회에서 만들어졌습니다.");
         var identity=child(packet.body(),"identity");
@@ -128,12 +138,13 @@ public class AgentPackets {
             if(packet.body().get("report") instanceof Map<?,?> report && report.get("reportId")!=null)
                 reportMatches=report.get("reportId").equals(child(review,"report").get("reportId"));
         }
-        if(decision!=null && review==null) {
+        if(decision!=null) {
             // Approval always needs a draft that Spring itself verified; an agent-verified draft in the packet is not enough.
-            if("approved".equals(decision))
+            if("approved".equals(decision) && review==null)
                 throw new ApiException(409,"approval_requires_verified_draft","승인은 Spring이 검증한 초안과 함께 저장해 주세요. 조사 묶음만으로는 수정 요청·반려만 저장할 수 있습니다.");
-            if(!((List<?>)packet.body().get("allowedDecisions")).contains(decision))
-                throw new ApiException(409,"decision_not_allowed","이 조사 묶음에서 허용하지 않은 결정입니다.");
+            // The packet's allowedDecisions apply with or without a Spring draft (a held or failed Judge allows no approval).
+            if((strict || review==null) && !((List<?>)packet.body().get("allowedDecisions")).contains(decision))
+                throw new ApiException(409,"decision_not_allowed","이 조사 묶음에서 허용하지 않은 결정입니다. 조사 Judge가 보류·실패한 묶음은 수정 요청·반려만 저장할 수 있습니다.");
         }
         return obj("snapshotMatched",true,"corpusChecked",corpusChecked,"reportMatches",reportMatches,
                 "decisionBasis",review!=null?"spring_verified_draft":"packet_allowed_decisions");
@@ -163,7 +174,7 @@ public class AgentPackets {
             Map<String,Object> review,String decision) {
         if(!stored.keySet().equals(Set.of("packetSha256","raw","link")))throw corrupt();
         var packet=parse(str(stored,"packetSha256"),str(stored,"raw").getBytes(StandardCharsets.UTF_8));
-        if(!link(packet,graph,ruleResult,review,decision).equals(stored.get("link")))throw corrupt();
+        if(!link(packet,graph,ruleResult,review,decision,false).equals(stored.get("link")))throw corrupt();
         return packet;
     }
 }
