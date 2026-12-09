@@ -21,7 +21,8 @@ from investigation_section import (FORBIDDEN, INTERPRETATIONS, LOOP_NOTES, NO_CU
                                    build_section, compose, fact_label, render, seal, verify_section)
 from investigation_state import initial_state
 from investigator import CHECKLIST, SCHEMA_NAME, make_graph_tools, new_investigation
-from judge_evidence import check_section_items, extend_judge_input, section_items
+from judge_evidence import (OWN_DOCUMENTS, OWN_FACTS, extend_judge_input, own_evidence_downgrades, section_items,
+                            share_sections)
 from llm_client import LLMOutputError
 from synthetic_graphs import SCENARIOS
 
@@ -58,7 +59,8 @@ class Model:
             output = self.typology(payload) if callable(self.typology) else self.typology
         else:
             output = {"items": [self.judge(item, payload) for item in payload["items"]]}
-        base = {"model": self.model, "callsUsed": 1, "costUsd": 0.001, "responseId": f"resp_{name}",
+        base = {"name": name, "latencyMs": 5, "model": self.model, "callsUsed": 1, "costUsd": 0.001,
+                "responseId": f"resp_{name}",
                 "usage": {"inputTokens": 10, "outputTokens": 3}, "attempts": [{"responseId": "resp"}]}
         failure = None if output is not None else "llm_http_503"
         if failure is None:
@@ -90,7 +92,8 @@ def suspicious(payload):
         "onward_flow": ("suspicious", ["profile.sender.forwarding.passThroughRatio"]),
         "source_pattern": ("benign", ["profile.receiver.flow.inCounterparties"]),
         "counterparty_role": ("not_applicable", ["profile.sender.flow.outCount"]),
-        "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"])}, "suspicious")
+        "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"]),
+        "repeat_cash": ("benign", ["profile.receiver.cash.inCount"])}, "suspicious")
 
 
 def cycle_hypothesis(payload):
@@ -101,7 +104,8 @@ NO_SUSPICION = {"onward_flow": ("benign", ["profile.receiver.flow.outCount"]),
                 "source_pattern": ("benign", ["profile.receiver.flow.topInCounterpartyShare"]),
                 "circularity": ("not_applicable", ["profile.receiver.flow.outCount"]),
                 "counterparty_role": ("benign", ["inv.T1.hints"]),
-                "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"])}
+                "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"]),
+                "repeat_cash": ("benign", ["profile.receiver.cash.inCount"])}
 
 
 class HighRisk:
@@ -163,9 +167,15 @@ class HandoffTests(unittest.TestCase):
         items = {item["itemId"]: item for item in payload["items"]}
         self.assertEqual({key for key in items if key.startswith(("investigation:", "typology:"))},
                          {"investigation:circularity", "investigation:onward_flow", "investigation:source_pattern",
-                          "investigation:amount_pattern", "typology:cycle"})
+                          "investigation:amount_pattern", "investigation:repeat_cash", "typology:cycle"})
         self.assertEqual(items["investigation:circularity"]["factIds"], lines["circularity"]["factIds"])
         self.assertLessEqual(set(items["typology:cycle"]["chunkIds"]), {row["chunkId"] for row in payload["sources"]})
+        # The model is told the citation rule that own_evidence_downgrades enforces, on each section item.
+        self.assertTrue(items["typology:cycle"]["question"].endswith(OWN_DOCUMENTS))
+        self.assertTrue(all(item["question"].endswith(OWN_FACTS) for key, item in items.items()
+                            if key.startswith("investigation:")))
+        self.assertFalse(any(item["question"].endswith((OWN_FACTS, OWN_DOCUMENTS)) for key, item in items.items()
+                             if not key.startswith(("investigation:", "typology:"))))
         given = {row["factId"]: row for row in payload["facts"]}
         self.assertEqual(given["inv.T1.cycleCount"]["value"], facts["inv.T1.cycleCount"]["value"])
         self.assertLessEqual({tx for row in payload["facts"] for tx in row["evidenceTxIds"]},
@@ -184,6 +194,13 @@ class HandoffTests(unittest.TestCase):
                          {packet["report"][key] for key in ("contextId", "corpusSha256", "graphSha256")})
         self.assertEqual(packet["allowedDecisions"], ["approved", "revision_requested", "rejected"])
         self.assertEqual(result["budget"]["llmCalls"], 4)   # two steps, typology, one Judge call for both parts
+        self.assertEqual(result["judge"]["downgradedItems"], [])
+        # Every LLM node call is in the packet with its attempts, and the run's duration.
+        self.assertEqual([row["name"] for row in packet["run"]["llmCalls"]],
+                         ["traceon_investigation_step", "traceon_investigation_step", "typology",
+                          "investigation_report_judge"])
+        self.assertEqual(sum(row["callsUsed"] for row in packet["run"]["llmCalls"]), packet["cost"]["llmCalls"])
+        self.assertGreaterEqual(packet["run"]["durationSeconds"], 0)
 
     def test_rag_draft_is_unchanged_and_still_verifies_on_its_own(self):
         result, _ = self.suspicious_run()
@@ -208,6 +225,16 @@ class HandoffTests(unittest.TestCase):
         packet = self.check_packet(result)
         self.assertIsNotNone(packet["report"])
         self.assertIsNotNone(packet["investigationSection"])
+        # A held Judge has not cleared the draft: nothing to approve yet.
+        self.assertEqual(packet["allowedDecisions"], ["revision_requested", "rejected"])
+
+    def test_a_judge_that_failed_leaves_nothing_to_approve(self):
+        model = Model([find_cycles, suspicious], cycle_hypothesis)
+        model.judge = lambda item, payload: None   # every Judge answer is rejected
+        result = self.run_flow(load_alert("cycle"), model)
+        self.assertEqual((result["hold"]["node"], result["hold"]["category"]), ("report_judge", "model_failure"))
+        self.assertIs(result["verification"]["valid"], True)
+        self.assertEqual(self.check_packet(result)["allowedDecisions"], ["revision_requested", "rejected"])
 
     def test_contradicted_hypothesis_rejects_the_run_and_cannot_be_approved(self):
         result, _ = self.suspicious_run(verdicts={"typology:cycle": "contradicted"})
@@ -215,13 +242,23 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(self.check_packet(result)["allowedDecisions"], ["revision_requested", "rejected"])
 
     def test_judge_cannot_support_an_item_with_some_other_items_evidence(self):
+        # That item alone counts as insufficient; the draft's verdicts and the call are kept.
         for item, cite, code in (
                 ("investigation:onward_flow", {"factIds": ["target.amountPaid"]}, "section_fact_not_cited"),
                 ("typology:cycle", {"chunkIds": []}, "hypothesis_document_not_cited")):
             with self.subTest(item):
                 result, _ = self.suspicious_run(cite={item: cite})
-                self.assertEqual(result["hold"]["reasonCode"], "llm_output_rejected:" + code)
-                self.assertEqual(result["hold"]["category"], "model_failure")
+                self.assertEqual((result["hold"]["category"], result["hold"]["reasonCode"]),
+                                 ("evidence_insufficient", "judge_insufficient_evidence"))
+                self.assertEqual(result["hold"]["downgradedItems"], [item])
+                self.assertEqual({name: part["status"] for name, part in result["judge"]["parts"].items()},
+                                 {"draft": "passed", "investigation": "held"})
+                judged = {row["itemId"]: row for row in result["judge"]["items"]}
+                self.assertEqual({key: judged[item][key] for key in ("verdict", "modelVerdict", "codeCheck")},
+                                 {"verdict": "insufficient", "modelVerdict": "supported", "codeCheck": code})
+                self.assertNotIn("modelVerdict", judged["investigation:circularity"])
+                self.assertEqual(result["budget"]["llmCalls"], 4)   # no retry spent on it
+                self.assertEqual(self.check_packet(result)["allowedDecisions"], ["revision_requested", "rejected"])
 
     def test_hypothesis_passage_without_its_original_is_not_judged(self):
         def tools(name, arguments):
@@ -256,7 +293,7 @@ class HandoffTests(unittest.TestCase):
         self.assertIs(packet["sectionVerification"]["valid"], True)
         lines = packet["investigationSection"]["lines"]
         self.assertEqual({line["itemId"] for line in lines if line.get("status") == "benign"},
-                         {"onward_flow", "source_pattern", "counterparty_role", "amount_pattern"})
+                         {"onward_flow", "source_pattern", "counterparty_role", "amount_pattern", "repeat_cash"})
         self.assertTrue(all(line["factIds"] for line in lines if line.get("status") == "benign"))
         texts = [line["text"] for line in lines if line["section"] == "review"]
         self.assertIn(LOOP_NOTES["no_suspicion_requires_review"], texts)
@@ -273,7 +310,9 @@ class HandoffTests(unittest.TestCase):
                                                "inv.T1.hop2Transactions"]),
                 "circularity": ("benign", ["profile.receiver.flow.outCount"]),
                 "counterparty_role": ("not_applicable", ["profile.receiver.flow.inCount"]),
-                "amount_pattern": ("suspicious", ["profile.receiver.amounts.largestSimilarAmountGroup"])}, "suspicious")
+                "amount_pattern": ("suspicious", ["profile.receiver.amounts.largestSimilarAmountGroup"]),
+                "repeat_cash": ("suspicious", ["alert.signal.repeatCashDeposit.transactionCount",
+                                               "profile.receiver.cash.largestSameCounterpartyGroup"])}, "suspicious")
 
         trace = lambda payload: answer(call_tool(  # noqa: E731
             "trace_funds", "910:DEMO0A", direction="forward", hops=2, windowHours=168))
@@ -291,6 +330,36 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(judged["typology:other"]["evidenceTxIds"], sorted(four))
         self.assertIn("보조 검토 신호", packet["investigationSection"]["markdown"])
         self.assertEqual(packet["priority"]["reviewSignals"], ["repeatCashDeposit"])
+
+    def test_repeat_cash_hypothesis_rests_on_the_signal_or_the_confirmed_cash_facts(self):
+        cash_fact, signal_fact = "profile.receiver.cash.largestSameCounterpartyGroup", "alert.signal.repeatCashDeposit.transactionCount"
+
+        def step(payload):
+            return answer(CONCLUDE, {
+                "source_pattern": ("benign", ["profile.receiver.flow.inCounterparties"]),
+                "onward_flow": ("suspicious", ["inv.T1.hop2Transactions"]),
+                "circularity": ("benign", ["profile.receiver.flow.outCount"]),
+                "counterparty_role": ("not_applicable", ["profile.receiver.flow.inCount"]),
+                "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"]),
+                # The cash count of 0 shows nothing; only the four deposits from one sender do.
+                "repeat_cash": ("suspicious", [cash_fact, "profile.receiver.cash.outCount"])}, "suspicious")
+
+        trace = lambda payload: answer(call_tool(  # noqa: E731
+            "trace_funds", "910:DEMO0A", direction="forward", hops=2, windowHours=168))
+        hypothesis = lambda payload: {"choice": "repeat_cash", "factIds": [cash_fact],  # noqa: E731
+                                      "chunkIds": [payload["sources"][0]["chunkId"]]}
+        model = Model([trace, step], hypothesis)
+        result = self.run_flow(repeat_deposit_alert(forwarded=True), model)
+        self.assertEqual(model.payloads["typology"][0]["observedPatterns"],
+                         {signal_fact: "repeat_cash", cash_fact: "repeat_cash"})
+        self.assertEqual(result["status"], "completed")
+        packet = self.check_packet(result)
+        line = next(line for line in packet["investigationSection"]["lines"] if line["kind"] == "hypothesis")
+        self.assertIn("반복 현금 입금(repeat_cash)", line["text"])
+        self.assertEqual(line["factIds"], [cash_fact])
+        judged = {item["itemId"]: item for item in packet["judge"]["items"]}
+        four = repeat_deposit_alert()["graph"]["meta"]["repeatCashDeposit"]["evidenceTxIds"]
+        self.assertEqual(judged["typology:repeat_cash"]["evidenceTxIds"], sorted(four))
 
     def test_uncertain_typology_keeps_the_checklist_for_the_reviewer(self):
         model = Model([find_cycles, suspicious], {"choice": "uncertain", "factIds": [], "chunkIds": []})
@@ -349,11 +418,11 @@ class HandoffTests(unittest.TestCase):
         self.assertNotIn("approved", update["reviewPacket"]["allowedDecisions"])
 
     def test_zero_count_cannot_carry_a_suspicion_through_the_model_or_the_section(self):
-        # Searching from the sender misses the cycle that the target transfer closes: the count is 0.
-        def from_sender(payload):
-            return answer(call_tool("find_cycles", payload["accounts"][0]["accountKey"], hops=3, windowHours=168))
+        # A two-hop search cannot see the three-hop cycle that the target transfer closes: the count is 0.
+        def too_short(payload):
+            return answer(call_tool("find_cycles", payload["accounts"][0]["accountKey"], hops=2, windowHours=168))
 
-        result = self.run_flow(load_alert("cycle"), Model([from_sender, suspicious], cycle_hypothesis))
+        result = self.run_flow(load_alert("cycle"), Model([too_short, suspicious], cycle_hypothesis))
         self.assertEqual(result["hold"]["reasonCode"], "llm_output_rejected:suspicion_contradicted_by_value")
         state = deepcopy(result)
         step = suspicious({"facts": [{"factId": "inv.T1.cycleCount"}]})
@@ -498,6 +567,17 @@ class SectionTextTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             extend_judge_input(payload, section, [], [])
 
+    def test_the_judge_reads_each_original_section_once(self):
+        first = {"chunkId": "doc:1", "title": "문서", "originalSection": "절 본문", "highlight": {"start": 0, "end": 2}}
+        second = {"chunkId": "doc:2", "title": "문서", "originalSection": "절 본문", "highlight": {"start": 3, "end": 5}}
+        other = {"chunkId": "doc:9", "title": "문서", "originalSection": "다른 절", "highlight": {"start": 0, "end": 1}}
+        shared = share_sections({"items": [], "sources": [first, second, other]})
+        self.assertEqual(shared["sources"], [first, {"chunkId": "doc:2", "title": "문서", "highlight": {"start": 3, "end": 5},
+                                                     "sameSectionAs": "doc:1"}, other])
+        self.assertIn("sameSectionAs", shared["sourceNote"])
+        alone = {"items": [], "sources": [first, other]}
+        self.assertIs(share_sections(alone), alone)
+
     def test_section_without_judgements_leaves_the_judge_input_alone(self):
         payload = {"items": [1], "facts": [], "transactions": [], "sources": []}
         self.assertIs(extend_judge_input(payload, {"lines": [], "evidence": [], "expandedTransactions": []}, [], []), payload)
@@ -505,8 +585,9 @@ class SectionTextTests(unittest.TestCase):
     def test_insufficient_verdicts_need_no_citation(self):
         item = section_items({"lines": [{"kind": "interpretation", "itemId": "onward_flow", "status": "benign",
                                          "text": "문장", "factIds": ["F1"], "chunkIds": []}]})
-        check_section_items({"items": item}, {"items": [{"itemId": "investigation:onward_flow", "verdict": "insufficient",
-                                                         "factIds": [], "chunkIds": []}]})
+        answer = {"items": [{"itemId": "investigation:onward_flow", "verdict": "insufficient", "factIds": [],
+                             "chunkIds": []}]}
+        self.assertEqual(own_evidence_downgrades({"items": item}, answer), (answer, {}))
 
     def test_composition_is_stable(self):
         from test_evidence_replay import investigated

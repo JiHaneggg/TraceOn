@@ -3,20 +3,20 @@ import {CHECK_LABELS,RequestEpoch,factLabel,factValue,focusedFacts,groupedCitati
 import {isFixture} from './runtime.mjs';
 import {assertReviewResult} from './contract.mjs';
 import {acceptJudge,JUDGE_LABELS} from './judge-format.mjs';
+import {apiFetch} from './api.mjs';
+import {classifyError,pipelineStages,reviewBadge} from './status.mjs';
 
 const $=id=>document.getElementById(id);
 function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=String(text);return node;}
 function button(text,action,cls='review-link'){const node=el('button',cls,text);node.type='button';node.addEventListener('click',action);return node;}
-async function request(path,body,signal){
-  const response=await fetch(path,{signal,cache:'no-store',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
-  const data=await response.json();if(!response.ok){const error=new Error(data.message||'근거 조회를 완료하지 못했습니다.');error.code=data.error;throw error;}return data;
-}
+const request=(path,body,signal)=>apiFetch(path,{body,signal});
 
 export class ReviewPanel{
   constructor(onTransaction,onReload,onChange=()=>{}){
     this.onTransaction=onTransaction;this.onChange=onChange;this.epoch=new RequestEpoch();this.dialogEpoch=new RequestEpoch();this.key=null;this.result=null;
     $('review-refresh-source').addEventListener('click',async()=>{if(this.pending)return;await onReload();$('review-card').scrollIntoView({behavior:'smooth',block:'start'});});
     $('review-prepare').addEventListener('click',()=>this.prepare());
+    $('review-cancel').addEventListener('click',()=>this.cancel());
     $('review-verify').addEventListener('click',()=>this.verify());
     $('review-judge').addEventListener('click',()=>this.judge());
     $('review-download-md').addEventListener('click',()=>this.download('markdown'));
@@ -31,18 +31,18 @@ export class ReviewPanel{
   setContext(payload,finding){
     const index=finding&&finding.ruleId!=='REPEAT_CASH_DEPOSIT'?payload?.ruleResult.findings.indexOf(finding):null,key=payload?`${payload.reviewSnapshotId}:${index}`:null;
     if(key===this.key&&payload)return;
-    this.key=key;this.payload=payload;this.findingIndex=index;this.result=null;this.archive=null;this.archiveInvalid=false;this.pending=false;this.pendingJudge=false;this.epoch.reset();this.controller?.abort();this.dialogEpoch.reset();this.dialogController?.abort();
+    this.key=key;this.payload=payload;this.findingIndex=index;this.result=null;this.archive=null;this.archiveInvalid=false;this.pending=false;this.failed=false;this.judgeFailed=false;this.pendingJudge=false;this.epoch.reset();this.controller?.abort();this.judgeController?.abort();this.stopWait();this.dialogEpoch.reset();this.dialogController?.abort();
     if($('review-evidence-dialog').open)$('review-evidence-dialog').close();
     $('review-content').hidden=true;$('review-error').hidden=true;$('review-refresh-source').hidden=true;$('review-empty').hidden=false;$('review-state').textContent='근거 확인 대기';$('review-state').className='review-state';
     $('review-focus').textContent=payload?`${payload.graph.targetTxId} · ${finding?ruleName(finding.ruleId):'대상 거래 · 현재 룰 탐지 없음'}`:'거래를 선택해 주세요.';
     $('review-empty').textContent=payload?'선택한 경로의 관련 근거와 현재 조회 결과 전체의 검토 초안을 준비합니다.':'거래를 조회한 뒤 관련 근거를 확인할 수 있습니다.';
     $('review-prepare').disabled=!payload?.reviewSnapshotId;$('review-prepare').textContent='근거·초안 준비';
-    $('review-all-facts').checked=false;this.downloadState(false);this.onChange();
+    $('review-all-facts').checked=false;this.downloadState(false);this.renderPipeline();this.onChange();
   }
   setArchived(payload,result,history){
     this.setContext(null,null);this.archive=history;this.payload=payload;this.key='archive:'+history.historyId;this.result=result;this.findingIndex=result?.focus.findingIndex??null;
     if(result){assertReviewResult(payload,result);this.elapsed=0;this.render();this.tab('draft');}else{$('review-focus').textContent='저장 당시 결과 · 그래프·룰만 저장됨';$('review-empty').textContent='이 저장본에는 RAG 초안이 없습니다. 현재 자료로 새 분석을 시작하면 준비할 수 있습니다.';}
-    $('review-prepare').disabled=true;$('review-prepare').textContent='저장본 읽기 전용';this.onChange();
+    $('review-prepare').disabled=true;$('review-prepare').textContent='저장본 읽기 전용';this.renderPipeline();this.onChange();
   }
   downloadState(enabled){for(const id of ['review-download-md','review-download-json'])$(id).disabled=!enabled||this.archiveInvalid;$('review-verify').disabled=!this.result||this.pending;$('review-verify').textContent=this.archive?'저장본 내용 검사':'초안 재검사';this.renderJudge();}
   renderJudge(){
@@ -65,43 +65,83 @@ export class ReviewPanel{
     const current=this.result;
     if(this.pending||this.archive||!current?.judgeState||current.judge||!current.verification.valid)return;
     const epoch=this.epoch.value;this.pending=true;this.pendingJudge=true;$('review-prepare').disabled=true;$('review-error').hidden=true;
-    this.downloadState(false);this.onChange();
+    this.failed=false;this.judgeFailed=false;this.judgeController=new AbortController();this.startWait('Judge가 초안을 판정하고 있습니다');this.downloadState(false);this.renderPipeline();this.onChange();
     try{
-      const response=await request('/api/review/judge',{reviewId:current.reviewId},this.controller?.signal);
+      const response=await request('/api/review/judge',{reviewId:current.reviewId},this.judgeController.signal);
       if(this.epoch.current(epoch))this.result=acceptJudge(current,response);
     }catch(error){
-      if(this.epoch.current(epoch)&&error.name!=='AbortError')this.error(error.message,error.code);
+      if(this.epoch.current(epoch)){
+        if(error.name==='AbortError'){$('review-error').textContent='Judge 판정을 취소했습니다. 다시 실행할 수 있습니다.';$('review-error').hidden=false;}
+        else{this.judgeFailed=true;this.error(error);}
+      }
     }finally{
       if(this.epoch.current(epoch)){
-        this.pending=false;this.pendingJudge=false;$('review-prepare').disabled=false;
-        this.downloadState(verificationState(this.result).downloadAllowed);this.onChange();
+        this.pending=false;this.pendingJudge=false;this.stopWait();$('review-prepare').disabled=false;
+        this.downloadState(verificationState(this.result).downloadAllowed);this.renderJudge();this.renderPipeline();this.onChange();
       }
     }
   }
   async prepare(){
     if(!this.payload?.reviewSnapshotId||this.pending)return;
     const epoch=this.epoch.value;this.pending=true;this.controller?.abort();this.controller=new AbortController();
-    $('review-prepare').disabled=true;$('review-prepare').textContent='근거·초안 확인 중…';$('review-state').textContent='거래 사실·인용 대조 중';$('review-error').hidden=true;this.downloadState(false);this.onChange();
+    $('review-prepare').disabled=true;$('review-prepare').textContent='근거·초안 확인 중…';$('review-state').textContent='거래 사실·인용 대조 중';$('review-error').hidden=true;$('review-refresh-source').hidden=true;this.failed=false;this.downloadState(false);this.startWait();this.renderPipeline();this.onChange();
     const started=performance.now();
     try{
       const result=await request('/api/review/prepare',{snapshotId:this.payload.reviewSnapshotId,findingIndex:this.findingIndex},this.controller.signal);
       if(!this.epoch.current(epoch))return;
       if(result.snapshotId!==this.payload.reviewSnapshotId||result.focus.findingIndex!==this.findingIndex)throw new Error('선택한 경로와 초안이 일치하지 않습니다.');
       assertReviewResult(this.payload,result);
-      this.result=result;this.elapsed=performance.now()-started;this.render();this.tab('draft');
-    }catch(error){if(!this.epoch.current(epoch)||error.name==='AbortError')return;this.error(error.message,error.code);$('review-state').textContent='근거 확인 필요';}
-    finally{if(this.epoch.current(epoch)){this.pending=false;$('review-prepare').disabled=false;$('review-prepare').textContent=this.result?'근거·초안 다시 준비':'다시 시도';this.downloadState(!!this.result&&verificationState(this.result).downloadAllowed);this.onChange();}}
+      this.result=result;this.elapsed=performance.now()-started;this.render();this.renderPipeline(true);this.tab('draft');
+    }catch(error){if(!this.epoch.current(epoch)||error.name==='AbortError')return;this.failed=true;this.error(error);$('review-state').textContent='근거 확인 필요';$('review-state').className='review-state unchecked';}
+    finally{if(this.epoch.current(epoch)){this.pending=false;this.stopWait();this.renderPipeline(!!this.result&&!this.failed);$('review-prepare').disabled=false;$('review-prepare').textContent=this.result?'근거·초안 다시 준비':'다시 시도';this.downloadState(!!this.result&&verificationState(this.result).downloadAllowed);this.onChange();}}
   }
-  error(message,code){$('review-error').textContent=message;$('review-error').hidden=false;$('review-refresh-source').hidden=code!=='review_expired';}
+  error(error){
+    const info=error instanceof Error||error?.code!==undefined?classifyError(error):{title:'',message:String(error),action:'none'};
+    $('review-error').textContent=info.title?`${info.title} — ${info.message}`:info.message;$('review-error').hidden=false;
+    // 만료·자료 변경이면 같은 요청을 반복해도 소용없으므로 거래 재조회 버튼을 보여 준다.
+    $('review-refresh-source').hidden=info.action!=='requery';
+    return info;
+  }
+  startWait(label='근거·초안을 준비하고 있습니다'){
+    this.stopWait();const started=performance.now(),box=$('review-wait'),text=$('review-wait-text');box.hidden=false;
+    const tick=()=>{const seconds=Math.floor((performance.now()-started)/1000);text.textContent=`${label} · ${seconds}초 경과`+(seconds>=10?' · 응답이 늦어지고 있습니다. 취소하고 다시 시도할 수 있습니다.':'');};
+    tick();this.waitTimer=setInterval(tick,1000);
+  }
+  stopWait(){clearInterval(this.waitTimer);this.waitTimer=null;$('review-wait').hidden=true;}
+  cancel(){
+    if(!this.pending||this.archive)return;
+    if(this.pendingJudge){this.judgeController?.abort();return;}
+    this.epoch.reset();this.controller?.abort();this.verifyController?.abort();this.stopWait();this.pending=false;this.failed=true;
+    $('review-error').textContent='준비를 취소했습니다. 다시 시도할 수 있습니다.';$('review-error').hidden=false;
+    $('review-state').textContent='취소됨';$('review-state').className='review-state unchecked';
+    $('review-prepare').disabled=!this.payload?.reviewSnapshotId;$('review-prepare').textContent=this.result?'근거·초안 다시 준비':'다시 시도';
+    this.downloadState(!!this.result&&verificationState(this.result).downloadAllowed);this.renderPipeline();this.onChange();
+  }
+  pipelineCounts(){
+    const counts={graphEdges:this.payload?.graph?.edges?.length};
+    if(this.result)try{
+      counts.facts=focusedFacts(this.result,true).length;counts.citations=groupedCitations(this.result).reduce((sum,group)=>sum+group.rows.length,0);
+      const checks=Object.values(this.result.verification?.checks||{});counts.checksTotal=checks.length;counts.checksPassed=checks.filter(check=>check.valid===true).length;
+    }catch{}
+    return counts;
+  }
+  // reveal=true: 결과가 막 도착했을 때만, 실제 결과를 단계 순서대로 켜 보여 준다(진행률을 꾸며내지 않는다).
+  renderPipeline(reveal=false){
+    const list=$('review-pipeline');list.replaceChildren();list.classList.toggle('reveal',reveal);
+    for(const [index,stage] of pipelineStages({graph:!!this.payload,archive:!!this.archive,pending:this.pending&&!this.pendingJudge,pendingJudge:this.pendingJudge,judgeFailed:this.judgeFailed,failed:this.failed,result:this.result,counts:this.pipelineCounts(),humanReview:this.payload?.history?.humanReview,hasPacket:Boolean(this.payload?.history?.agentPacketSha256),judgeConnected:!isFixture()}).entries()){
+      const li=el('li');li.dataset.state=stage.state;li.dataset.stage=stage.key;li.style.setProperty('--i',index);
+      li.append(el('i','stage-mark'),el('b','',stage.label),el('span','',stage.text));if(stage.detail)li.append(el('small','',stage.detail));list.append(li);
+    }
+  }
   render(){
     const result=this.result,status=verificationState(result);$('review-content').hidden=false;$('review-empty').hidden=true;
-    $('review-state').textContent=status.label;$('review-state').className='review-state '+(status.valid?'checked':'unchecked');
+    const badge=reviewBadge(result,{fixture:isFixture(),archive:!!this.archive});$('review-state').textContent=badge.label;$('review-state').className='review-state '+badge.tone;
     $('review-boundary').textContent=status.abstained?'원질문 답변 보류 · 보조 자료는 참고용입니다.':result.report.reviewReadiness?.label||'사람 검토 대기 · 제출용 최종 STR이 아닙니다.';
     $('review-generation').textContent=`검증된 사실 기반 템플릿 · LLM 호출 없음 · 준비 ${(this.elapsed/1000).toFixed(2)}초`;
-    if(isFixture()){$('review-state').textContent=status.valid?'예시 초안 · 기록된 자동 검사 통과':'예시 초안 · 검사 확인 필요';$('review-generation').textContent='기존 템플릿 엔진의 고정 응답 · 실제 모델 호출 없음';}
-    if(this.archive){$('review-state').textContent='저장 당시 자동 검사 통과 · 현재 자료 미조회';$('review-generation').textContent='저장 시각 '+new Date(this.archive.savedAt).toLocaleString('ko-KR')+' · 당시 초안·원문을 표시합니다.';$('review-focus').textContent='저장 당시 선택 경로 · '+this.result.context.targetTxId;}
+    if(isFixture()){$('review-generation').textContent='기존 템플릿 엔진의 고정 응답 · 실제 모델 호출 없음';}
+    if(this.archive){$('review-generation').textContent='저장 시각 '+new Date(this.archive.savedAt).toLocaleString('ko-KR')+' · 당시 초안·원문을 표시합니다.';$('review-focus').textContent='저장 당시 선택 경로 · '+this.result.context.targetTxId;}
     $('review-identities').textContent=`보고서 ${result.report.reportId}\n문서 버전 ${result.context.corpusSha256}\n거래 그래프 ${result.context.graphSha256}`;
-    this.renderDraft();this.renderSources();this.renderFacts();this.renderChecks();this.downloadState(status.downloadAllowed);
+    this.renderDraft();this.renderSources();this.renderFacts();this.renderChecks();this.downloadState(status.downloadAllowed);this.renderPipeline();
   }
   tab(name){document.querySelectorAll('[data-review-tab]').forEach(tab=>{const active=tab.dataset.reviewTab===name;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;});document.querySelectorAll('[data-review-panel]').forEach(panel=>panel.hidden=panel.dataset.reviewPanel!==name);}
   factButton(id){return button(factLabel(id),()=>this.openFact(id),'review-fact-link');}
@@ -170,21 +210,21 @@ export class ReviewPanel{
   async verify(){
     if(!this.result||this.pending)return null;
     if(this.archive)return this.verifyArchive();
-    const epoch=this.epoch.value,reviewId=this.result.reviewId;this.pending=true;this.downloadState(false);$('review-prepare').disabled=true;$('review-verify').textContent='재검사 중…';this.onChange();
+    const epoch=this.epoch.value,reviewId=this.result.reviewId;this.pending=true;this.failed=false;this.verifyController=new AbortController();this.downloadState(false);$('review-prepare').disabled=true;$('review-verify').textContent='재검사 중…';$('review-error').hidden=true;this.renderPipeline();this.onChange();
     try{
-      const result=await request('/api/review/verify',{reviewId},this.controller?.signal);
+      const result=await request('/api/review/verify',{reviewId},this.verifyController.signal);
       if(!this.epoch.current(epoch))return null;
       if(result.reviewId!==reviewId)throw new Error('초안과 재검사 결과가 일치하지 않습니다.');
       this.result={...this.result,report:result.report,verification:result.verification};this.render();return this.result;
-    }catch(error){if(!this.epoch.current(epoch)||error.name==='AbortError')return null;this.error(error.message,error.code);if(this.result)this.result={...this.result,verification:{...this.result.verification,valid:false}};$('review-state').textContent='재검사 확인 필요';$('review-state').className='review-state unchecked';return null;}
-    finally{if(this.epoch.current(epoch)){this.pending=false;$('review-prepare').disabled=false;$('review-verify').textContent='초안 재검사';this.downloadState(!!this.result&&verificationState(this.result).downloadAllowed);this.onChange();}}
+    }catch(error){if(!this.epoch.current(epoch)||error.name==='AbortError')return null;this.failed=true;this.error(error);if(this.result)this.result={...this.result,verification:{...this.result.verification,valid:false}};$('review-state').textContent='재검사 확인 필요';$('review-state').className='review-state unchecked';return null;}
+    finally{if(this.epoch.current(epoch)){this.pending=false;$('review-prepare').disabled=false;$('review-verify').textContent='초안 재검사';this.downloadState(!!this.result&&verificationState(this.result).downloadAllowed);this.renderPipeline();this.onChange();}}
   }
   async verifyArchive(){
     const epoch=this.epoch.value,h=this.archive;this.pending=true;this.downloadState(false);
     try{const checked=await request('/api/history/verify?'+new URLSearchParams({historyId:h.historyId}));if(!this.epoch.current(epoch))return null;
       if(checked.history.historyId!==h.historyId||checked.history.snapshotSha256!==h.snapshotSha256||checked.history.integrity.valid!==true||checked.history.integrity.currentSourcesChecked!==false)throw new Error('열어둔 저장본과 검사 결과가 다릅니다.');
       this.archiveInvalid=false;this.render();$('review-error').hidden=true;return this.result;
-    }catch(error){if(!this.epoch.current(epoch))return null;this.archiveInvalid=true;this.error(error.message);$('review-state').textContent='저장본 내용 확인 필요';return null;}
+    }catch(error){if(!this.epoch.current(epoch))return null;this.archiveInvalid=true;this.error(error);$('review-state').textContent='저장본 내용 확인 필요';return null;}
     finally{if(this.epoch.current(epoch)){this.pending=false;this.downloadState(!this.archiveInvalid&&verificationState(this.result).downloadAllowed);}}
   }
   async download(format){
@@ -200,7 +240,7 @@ export class ReviewPanel{
       if(!this.epoch.current(epoch)||!this.dialogEpoch.current(dialogToken))return;body.replaceChildren();
       if(this.archive&&(result.history.historyId!==this.archive.historyId||result.history.snapshotSha256!==this.archive.snapshotSha256))throw new Error('저장 당시 근거와 조회 결과가 일치하지 않습니다.');
       if(kind==='citation')this.renderCitation(result,body);else this.renderFact(result,body);
-    }catch(error){if(!this.epoch.current(epoch)||!this.dialogEpoch.current(dialogToken)||error.name==='AbortError')return;body.replaceChildren(el('p','review-warning',error.message));}
+    }catch(error){if(!this.epoch.current(epoch)||!this.dialogEpoch.current(dialogToken)||error.name==='AbortError')return;body.replaceChildren(el('p','review-warning',classifyError(error).message));}
   }
   openCitation(id){return this.evidence('citation',id);}
   openFact(id){return this.evidence('fact',id);}

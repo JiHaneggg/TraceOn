@@ -56,3 +56,23 @@ npm test
 검사에는 거래 방향/병렬 송금/금액 정밀도, 표·그래프·근거·사실의 ID 일치, 69→72와 중복 병합, 이전 초안의 사실·인용·재검사·다운로드 차단, 저장 후 서비스 재생성과 복원, 모든 보관 인용의 본문 위치, 손상 저장본 거부, API 프록시와 오류 시 예시 대체 금지를 포함합니다. 브라우저 점검 기록은 [화면 검증](docs/frontend-verification.md)에 있습니다.
 
 예시 생성기는 기존 아카이브를 읽기 전용으로 열고 프론트 예시 파일을 만듭니다. API 모드와 생성된 예시의 재생에는 Node.js를 사용합니다.
+
+## 대기·오류·검토 상태 표시
+
+- `static/api.mjs`: 모든 화면이 쓰는 fetch 래퍼(40초 타임아웃, `timeout`/`network`/`bad_response`/서버 `error` 코드로 통일).
+- `static/status.mjs`: 오류 분류(`classifyError`), 검토 배지(`reviewBadge`), Judge 어댑터(`judgeStage`), 단계 표시(`pipelineStages`). 화면 없이 테스트 가능한 순수 함수.
+- Spring(`snapshot_expired`, `*_busy`, `upstream_unavailable`)과 Python 뷰어(`review_expired`, `graph_superseded` …) 코드를 모두 처리한다.
+- Judge 표시는 팀 응답 필드(`judgeState`, `judge.decisionStatus` passed/held/rejected/not_judged, `verificationScore`)를 `judgeStage()` 한 곳에서 읽는다. Judge가 없으면 "대기"로 표시한다.
+- 사람 검토(승인·수정 요청·반려)는 팀 백엔드의 저장 API(`history/save`의 `humanReview`)에 연결돼 있고, 5단계의 "사람 검토" 단계는 저장된 결정을 표시한다.
+- 시연용: `node server.mjs --simulate slow|expired|busy|down|badjson` 으로 `/api/graph`, `/api/review/prepare`에 대기·오류를 재현한다.
+
+## 조사 묶음(에이전트) 표시
+
+백엔드 `GET /api/review/packet`(`docs/agent-packet-integration.md`)의 조사 묶음을 검토 초안과 따로 보여 준다.
+
+- `static/packet-format.mjs`: 묶음 형식 확인(`assertPacketView`), 승인 가능 결정(`allowedForSave`), 안내 문구, 조사 절 묶음(`packetSections`). 화면 없이 테스트 가능.
+- `static/packet.mjs`: "에이전트 조사 결과" 카드. 조사 Judge(`investigationJudge`)는 보고서 Judge와 따로 표시하고, 없으면 "조사 Judge 미실행". 모델 메모는 "검증하지 않은 모델 메모", 추가 조회 거래는 "원본 DB와 대조하지 않음"으로 표시한다.
+- 연결 검사 오류(`link.error`, 예 `packet_corpus_mismatch`)가 있는 묶음은 보여 주기만 하고 저장에는 연결하지 않는다. `reportMatches=false`이면 초안 불일치 경고를 보인다.
+- 사람 결정: 검토 초안이 있으면 초안 검증이 승인 기준이고, 초안이 없는 조사 건은 묶음의 `allowedDecisions`만 선택할 수 있다(승인 제외). 저장은 `reviewId:null` + `packetSha256`.
+- 저장본을 열면 당시 묶음을 그대로 복원한다. 5단계의 "사람 검토" 단계에도 초안 없는 결정이 표시된다.
+- 정상 판단 전용 결정은 아직 없어 `반려`로 저장하고 사유에 적는다(백엔드 결정 C, 팀 확인 대기).

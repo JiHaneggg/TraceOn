@@ -95,7 +95,8 @@ class InvestigationGraphTests(unittest.TestCase):
                         "onward_flow": ("suspicious", ["profile.sender.forwarding.passThroughRatio"]),
                         "source_pattern": ("benign", ["profile.receiver.flow.inCounterparties"]),
                         "counterparty_role": ("not_applicable", ["profile.sender.flow.outCount"]),
-                        "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"])}
+                        "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"]),
+                        "repeat_cash": ("benign", ["profile.receiver.cash.inCount"])}
             return {"checklist": [{"itemId": item, "status": statuses[item][0], "factIds": statuses[item][1]}
                                   for item in CHECKLIST],
                     "action": {"type": "conclude", "tool": None, "accountKey": None, "direction": None,
@@ -156,6 +157,35 @@ class InvestigationGraphTests(unittest.TestCase):
             check_typology_choice({"choice": "fan_in", "factIds": ["alert.F1.ruleId"]}, observed, "cycle")
         check_typology_choice({"choice": "cycle", "factIds": ["alert.F2.ruleId"]}, observed, "cycle")
         check_typology_choice({"choice": "uncertain", "factIds": []}, observed, "cycle")
+        # Repeated cash has no rule: it needs a fact that showed it, like the rule patterns do.
+        cash = {"alert.signal.repeatCashDeposit.transactionCount": "repeat_cash"}
+        check_typology_choice({"choice": "repeat_cash", "factIds": list(cash)}, cash, None)
+        with self.assertRaises(LLMOutputError):
+            check_typology_choice({"choice": "repeat_cash", "factIds": ["profile.receiver.flow.inCount"]}, cash, None)
+        with self.assertRaises(LLMOutputError):
+            check_typology_choice({"choice": "repeat_cash", "factIds": list(cash)}, {}, None)
+
+    def test_typology_sees_the_typology_references_that_the_context_lists_last(self):
+        from investigation_steps import MAX_TYPOLOGY_SOURCES, typology_sources
+
+        def row(chunk, role=None):
+            return {"chunkId": chunk, "section": "s", "text": "t", **({"citationRole": role} if role else {})}
+
+        # As in the cycle demo: twelve reporting and due diligence provisions, then two references.
+        provisions = [row(f"kr:{n}", "primary" if n % 2 else "supporting") for n in range(12)]
+        references = [row("ref:underground", "policy_reference"), row("ref:gambling", "policy_reference")]
+        sources = typology_sources({"citations": provisions + references})
+        self.assertEqual(list(sources)[:2], ["ref:underground", "ref:gambling"])
+        self.assertEqual(sources["ref:underground"]["role"], "policy_reference")
+        self.assertEqual(len(sources), 14)
+        crowded = typology_sources({"citations": provisions * 2 + references})   # duplicates collapse by ID
+        self.assertLessEqual(len(crowded), MAX_TYPOLOGY_SOURCES)
+        self.assertIn("ref:gambling", crowded)
+        many = typology_sources({"citations": [row(f"kr:{n}", "supporting") for n in range(30)] + references})
+        self.assertEqual(len(many), MAX_TYPOLOGY_SOURCES)
+        self.assertIn("ref:gambling", many)
+        # An index without roles keeps its own order.
+        self.assertEqual(list(typology_sources({"citations": [row("a"), row("b")]})), ["a", "b"])
 
     def test_review_ranking_keeps_the_same_budget_and_respects_the_queue(self):
         from evaluate_investigation import review_ranking

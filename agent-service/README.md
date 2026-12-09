@@ -12,10 +12,10 @@
 | 2 | `basic_profile` | 코드 | 완료: 유입·유출, 시간 집중도, 입금 후 출금(통과), 금액 패턴, 패턴 힌트, 라우팅 신호(팀 룰+ML 위험 점수, 임베딩 유사도) |
 | 3 | `evidence_check` | 코드 게이트 | 완료: 위험 점수 × 세탁 신호 사실 2×2 분기, 오탐 종료(근거 사실 ID 기록), 안전 규칙 |
 | 4 | 공통 LLM 호출부 | 코드 | 완료: 오류 분류, 제한된 재시도·백오프, 예외 없는 보류, 호출·시간 예산, 토큰·비용 기록, 보류 분류 |
-| 5 | `investigator` + `graph_tools` | LLM + 그래프 도구 | 완료: 도구 4개, 체크리스트 5항목, 코드 검증, 종료 조건(`evidence_check` 루프 검사). 실모델 검증 표본 결과는 아래 "조사 루프" 절 |
-| 6 | `typology` | LLM | PR #4: 룰 사실 ID와 RAG 청크 ID를 함께 인용해 유형 가설(cycle·fan_in·fan_out·other·uncertain). 닫힌 순환이 확인되면 순환 우선 |
+| 5 | `investigator` + `graph_tools` | LLM + 그래프 도구 | 완료: 도구 4개, 체크리스트 6항목, 코드 검증, 종료 조건(`evidence_check` 루프 검사). 실모델 검증 표본 결과는 아래 "조사 루프" 절 |
+| 6 | `typology` | LLM | PR #4: 룰 사실 ID와 RAG 청크 ID를 함께 인용해 유형 가설(cycle·fan_in·fan_out·repeat_cash·other·uncertain). 닫힌 순환이 확인되면 순환 우선. `repeat_cash`는 룰이 없어, 대상 거래의 반복 현금 입금 신호나 체크리스트가 의심으로 확인한 현금 사실을 인용해야 고를 수 있다 |
 | 7 | `str_writer` | 코드 (템플릿) | 완료: rag-service 검토 초안은 그대로 만들고, 그 옆에 체크리스트·유형 가설을 근거 ID로 옮긴 "조사 결과" 절을 둔다. LLM을 쓰지 않는다 |
-| 8 | `verifier` (+ 선택 `report_judge`) | 코드 (+ LLM) | 완료: 초안의 사실·인용 검증, 조사 절의 사실 재계산·원문 대조. Judge는 초안과 조사 항목 일부를 한 번의 호출로 함께 판정. 조사 항목은 실제 모델로 판정해 보지 않았다 |
+| 8 | `verifier` (+ 선택 `report_judge`) | 코드 (+ LLM) | 완료: 초안의 사실·인용 검증, 조사 절의 사실 재계산·원문 대조. Judge는 초안과 조사 항목 일부를 한 번의 호출로 함께 판정. 조사 항목의 실모델 판정은 공통 시연 순환 송금으로만 확인했다(아래 "공통 시연 실모델 확인") |
 | 9 | `human_review` | 사람 | 일부: 사람 검토에 온 알림마다 검토 묶음(`reviewPacket`)을 만든다. 게이트 종료는 묶음 대신 종료 기록을 남기고, 입력 반려는 아무것도 남기지 않는다. 백엔드 연결은 PR #9(병합 전), 화면 표시와 결정 처리는 예정이다 |
 
 ## 설치와 테스트
@@ -46,14 +46,16 @@ python -m venv .venv
 
 | 범주 | 지표 | 근거 사실 ID 예시 |
 |---|---|---|
-| 유입·유출 | 입출금 건수, 상대 계좌 수, 통화별 합계, 입금 대비 출금 비율 | `profile.receiver.flow.inCounterparties` |
+| 유입·유출 | 입출금 건수, 상대 계좌 수, 통화별 합계, 입금 대비 출금 비율, 알림 계좌 밖 상대 수(`outsideCounterparties`, 0이면 두 알림 계좌끼리만 거래) | `profile.receiver.flow.inCounterparties` |
 | 시간 집중도 | 60분 안의 최대 거래 수, 활동 기간 | `profile.sender.timing.maxTxInBurstWindow` |
-| 입금 후 출금 | 가장 짧은 입금→출금 시간, 180분 안에 들어온 돈의 80~120%가 나간 통과 구간 | `profile.receiver.forwarding.passThroughRatio` |
+| 입금 후 출금 | 가장 짧은 입금→출금 시간, 180분 안에 들어온 돈의 80~120%가 나간 통과 구간과 그 구간이 있는지(`passThroughFound`, 없을 때도 인용 가능) | `profile.receiver.forwarding.passThroughRatio` |
 | 금액 패턴 | ±5% 안의 비슷한 금액 묶음, 보고 기준(1만 달러) 바로 아래 금액 | `profile.receiver.amounts.justBelowThresholdCount` |
+| 현금 거래 | 거래 방식이 현금(`Cash`, `Cash Deposit`)인 받은·보낸 건수와 통화별 합계, 한 상대와 한 방향의 최다 현금 거래 건수와 그 첫·마지막 간격 | `profile.receiver.cash.largestSameCounterpartyGroup` |
 | 유사도 | 과거 세탁 계좌 프로파일과의 코사인 유사도 | 근거 사실이 아니다. 게이트의 경로 결정에만 쓴다 |
 
 - 기준값은 `basic_profile.PROFILE_CONFIG`에 있고 아직 조정하지 않은 기본값이다. 검증 구간 데이터로 조정한다.
 - 패턴 힌트(`FAN_IN_SHAPE`, `PASS_THROUGH`, `JUST_BELOW_THRESHOLD` 등)는 조사할 곳을 알려줄 뿐 판정이 아니다. 각 힌트는 근거 사실 ID를 가진다.
+- 현금 거래 사실은 힌트를 만들지 않는다. 게이트는 힌트만 읽으므로 현금 사실을 더해도 게이트 결과와 수치는 그대로다. 현금 사실은 체크리스트의 `repeat_cash` 근거로만 쓴다. 거래 방식은 돈이 어떻게 움직였는지일 뿐, 현금의 출처나 목적은 데이터에 없다.
 - 유사도 계산은 바꿔 끼울 수 있다. 실제 데이터에는 FastRP 임베딩(`embedding_similarity.py`), 자동 테스트에는 프로파일 특성 벡터(`similarity.FeatureSimilarity`)를 쓴다. 참조 계좌는 학습 구간의 세탁 계좌로만 만든다.
 
 ## 노드 임베딩 (FastRP)
@@ -130,8 +132,10 @@ python scripts/evaluate-recipient-hybrid.py evaluate --freeze artifacts/recipien
 - 세탁 신호 사실은 `CYCLE_PATH`, `PASS_THROUGH`, `RAPID_BURST`, `REPEATED_AMOUNTS`, `JUST_BELOW_THRESHOLD` 힌트다. 집금·분산 모양 힌트는 정상에도 흔해 제외한다. 조정 전에 정했다.
 - 안전 규칙: 알림 룰에 걸리지 않은 거래는 `rule_not_flagged`로 종료한다. 위험 점수가 없으면 종료하지 않는다(사실 있으면 조사, 없으면 사람 검토). LLM 예산이 없으면 LLM이 필요한 경로 대신 사람 검토로 보낸다.
 - 종료할 때 확인한 프로파일 사실 ID(`closureBasisFactIds`)를 남긴다(PPT: 오탐 근거 기록).
-- **경계 조정** (`tune_gate.py`, `gate_config.json`): V2 검증 구간에서 V2 룰이 올린 알림 217건(세탁 94·정상 123)만 사용하고, 위험 점수는 교차검증 점수를 쓴다. PPT의 Recall 손실 한도 5%는 시스템 전체 몫이므로 게이트에는 2%를 배정했다. 결과는 Recall 손실 1.1%(세탁 1건 종료), 오탐 감소 15.5%(정상 19건 종료)다. 5%를 모두 쓰면(경계 0.5618) 오탐 감소는 17.9%로 2.4%p 늘지만 세탁 3건을 더 놓친다.
-- **한계**: 세탁 신호 힌트가 정상 알림의 72%, 세탁 알림의 62%에서 나왔다. 기본 기준값으로는 사실 축의 구분력이 약하다. 게이트만으로는 PPT 목표(오탐 40% 감소)에 못 미치므로 나머지는 조사·유형 판별 단계에서 줄인다.
+- **경계 조정** (`tune_gate.py`, `gate_config.json`): V2 검증 구간에서 V2 룰이 올린 알림 217건(세탁 94·정상 123)만 사용하고, 위험 점수는 교차검증 점수를 쓴다. PPT의 Recall 손실 한도 5%는 시스템 전체 몫이므로 게이트에는 2%를 배정했다. 조정 당시 결과는 Recall 손실 1.1%(세탁 1건 종료), 오탐 감소 15.5%(정상 19건 종료)였다. 그 뒤 그래프가 잘린 알림은 확인 없이 닫지 않게 바뀌어(세탁 1·정상 12건이 이 칸), 지금 코드로 같은 경계를 다시 계산하면 **Recall 손실 0%, 오탐 감소 5.7%(정상 7건 종료)**다(2026-12-09 재계산). 5%를 모두 쓰는 경계(0.5618)는 다시 계산하지 않았다. 같은 217건으로 경계를 정하고 성능도 보고하므로 이 수치는 낙관적이다.
+- **독립 표본** (V2 holdout 250건, 경계 조정에 쓰지 않음, 위험 점수는 동결 모델로 새로 계산): V2 룰 알림 187건(세탁 88·정상 99) 중 **한 건도 닫지 않았다. Recall 손실 0%, 오탐 감소 0%** (2026-12-09). 위험이 낮고 세탁 신호 힌트가 없는 알림은 5건뿐이었고, 5건 모두 그래프가 잘려 사람 검토로 보냈다.
+- **채택하지 않은 안**: 막는 조건을 "그래프 어디든 잘림"에서 "알림 두 계좌의 거래를 다 못 읽음"으로 좁히면 검증 구간에서는 오탐 감소 10.6%(Recall 손실 0%)였다. 그런데 holdout에서는 위 5건을 모두 닫아 세탁 2건(모으고 흩뿌리기 1건, 유형 미지정 1건)을 놓쳤다(Recall 손실 2.2%, 오탐 감소 3.0%). 알림 계좌 밖이 잘리면 세탁 구조를 놓칠 수 있으므로 그래프 전체 기준을 유지한다.
+- **한계**: 세탁 신호 힌트가 정상 알림의 72%, 세탁 알림의 62%에서 나왔다. 기본 기준값으로는 사실 축의 구분력이 약하다. 게이트는 독립 표본에서 오탐을 줄이지 못했다(0%). 위험이 낮고 신호가 없는 알림이 적고, 그나마 그래프가 잘려 있기 때문이다. PPT 목표(오탐 40% 감소)는 게이트가 아니라 조사 단계에서 검토 순서를 얼마나 개선하는지로 재야 한다.
 
 ### 보조 검토 신호
 
@@ -152,7 +156,7 @@ LLM 노드(investigator, typology, report_judge)는 모두 `LLMClient.call()`로
 | 429 잔액 부족 | `quota` | 재시도 없이 보류 |
 | 400·404(모델 없음) 등 요청 오류, 입력 512KB 초과 | `request` | 재시도 없이 보류 |
 | 429 요청 한도, 408·409·5xx, 연결 끊김·응답 잘림·시간 초과 | `transient` | 최대 2회 재시도, 지수 백오프(1→2초, 상한 8초), `Retry-After` 반영 |
-| JSON 아님, 응답 미완료, 호출자 검증 실패(허용되지 않은 ID 등) | `output` | 1회 재시도 후 보류 (PPT 예외 처리) |
+| JSON 아님, 응답 미완료, 호출자 검증 실패(허용되지 않은 ID 등) | `output` | 1회 재시도 후 보류 (PPT 예외 처리). 재시도에는 같은 입력에 오류 코드와 호출자가 정한 고정 안내문 한 줄을 덧붙인다(`retry_hints`). 거부된 응답이나 공급자 문구는 넣지 않는다 |
 | 모델 거절 | `refusal` | 재시도 없이 보류 |
 | 남은 호출 수 0, 마감 시각 임박 | `budget`, `deadline` | 호출·대기하지 않고 보류 |
 
@@ -192,21 +196,26 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 도구 | 인자 | 하는 일 |
 |---|---|---|
 | `trace_funds` | 계좌, 방향(정방향·역방향), 1~2홉, 창 24·72·168시간 | 받은 돈이 어디로 이어졌는지, 어디서 왔는지 시간 순서로 추적 |
-| `find_cycles` | 계좌, 2~4홉, 창 | 계좌를 떠난 돈이 다시 돌아오는 시간 순서 경로 |
+| `find_cycles` | 계좌, 2~4홉, 창 | 그 계좌를 지나는 시간 순서 순환 경로. 계좌가 순환의 어디에 있든 찾고, 같은 순환은 한 번만 센다 |
 | `account_profile` | 계좌 | 아무 계좌나 `basic_profile`과 같은 지표로 측정 |
-| `expand_account` | 계좌 | 원본 색인에서 그 계좌의 과거 거래를 50건 더 읽음. 알림 시각 이전 7일만, 알림 계좌에서 4홉까지 |
+| `expand_account` | 계좌 | 원본 색인에서 그 계좌의 과거 거래를 50건 더 읽음. 알림 시각 이전 7일만, 알림 계좌에서 4홉까지. 거래 저장소(`graph_source`)를 붙인 실행에서만 모델에게 보여 준다(`offered_tools`) |
 
-- 도구는 알림 시각 이전 거래만 쓴다. 경로는 20개, 사실당 거래 ID는 50개, 작업 그래프는 2,000건이 상한이다.
-- 합성 테스트에는 `NoExpansionSource`(서브그래프만), 실제 데이터에는 `IndexSource`(원본 색인)를 쓴다.
+- 도구는 알림 시각 이전 거래만 쓴다. 경로는 20개, 사실당 거래 ID는 50개, 작업 그래프는 2,000건이 상한이다. 순환 탐색이 상한에 걸려 0건이면 `cycleSearchTruncated`를 함께 내고, 그때는 순환 항목을 정상·해당 없음으로 닫을 수 없다(`cycle_search_incomplete`).
+- 도구 호출 기록에는 `toolsVersion`(현재 `graph-tools-v4`)이 붙는다. 재계산은 다른 버전의 기록을 `tool_version_mismatch`로 거부한다. v1(필드 없음)의 `find_cycles`는 그 계좌에서 출발해 돌아오는 순환만 셌고, v2의 `account_profile`에는 현금 사실이, v3에는 통과 구간 여부와 알림 계좌와의 거래 수가 없었으므로, 그때 저장한 실행은 지금 코드로 다시 검증되지 않는다.
+- 합성 테스트에는 `NoExpansionSource`(서브그래프만), 실제 데이터에는 `IndexSource`(원본 색인)를 쓴다. 저장소 없이 실행하면 `expand_account`는 거래를 더할 수 없으므로 도구 목록·응답 형식·검사에서 뺀다. 모델이 그래도 고르면 `invalid_tool_call`로 재시도한다.
+- LLM에 주는 계좌 목록에서 알림 계좌의 직접 상대(distance 1)는 알림 계좌로 보낸 건수와 받은 건수(`sentToAlertAccounts`, `receivedFromAlertAccounts`)를 함께 받고, 알림 계좌와 거래가 많은 순으로 앞에 선다. 상대 계좌에 `account_profile`을 부르면 같은 값이 사실(`alertLink.*`)로 남는다. 주요 상대 계좌를 고르고, 그 계좌가 알림의 어느 쪽인지 알고 판단하게 하려는 것이다. 상대 계좌 역할을 의심으로 두면서 알림 밖 계좌의 프로필 사실을 인용하면 같은 호출의 `alertLink.*`(0보다 큰 값)도 인용해야 한다(`counterparty_link_missing`, 한 번 재시도). 샘플 실행에서 Judge가 "조회한 계좌가 주요 상대라는 연결 근거가 없다"며 이 항목을 두 번 보류했다.
 
-**체크리스트 5항목** (`investigator.CHECKLIST`): `onward_flow`(경유·통과), `source_pattern`(집금·분산), `circularity`(순환), `counterparty_role`(주요 상대 계좌가 경유 계좌인지, 흐름 사실로 판단), `amount_pattern`(반복 금액·기준 이하 쪼개기). 상태는 `suspicious`, `benign`, `not_applicable`, `unconfirmed`다.
+**체크리스트 6항목** (`investigator.CHECKLIST`): `onward_flow`(경유·통과), `source_pattern`(집금·분산), `circularity`(순환), `counterparty_role`(주요 상대 계좌가 경유 계좌인지, 흐름 사실로 판단), `amount_pattern`(반복 금액·기준 이하 쪼개기), `repeat_cash`(알림 계좌의 현금 거래 반복, 특히 같은 상대의 반복 현금 입금. 현금 사실 `cash.*`로 판단). 상태는 `suspicious`, `benign`, `not_applicable`, `unconfirmed`다.
 
 **코드 검증** (위반하면 `output` 오류로 1회 재시도 후 보류):
 - `unconfirmed`가 아니면 근거 사실 ID를 하나 이상 인용한다. 입력에 없는 ID는 거부한다.
 - 알림 사실(`alert.*`, 룰 결과)만으로는 `suspicious`가 될 수 없다. 알림이 울린 이유를 다시 의심 근거로 쓰는 순환 논리를 막는다.
 - 항목마다 의심 근거로 인정하는 사실 종류가 정해져 있다(`SUSPICION_EVIDENCE`). 모양 힌트나 상대 계좌 수만으로는 경유 계좌로 보지 않는다.
 - 의심 근거는 값으로도 의심을 보여야 한다(`shows_suspicion`). 순환 0건, 상대 1개, 후속 거래 0건은 종류가 맞아도 근거가 아니다. 조정한 기준이 아니라 논리적 최소값이다.
-- 룰이 CYCLE을 탐지했거나 `cycleCount`가 1 이상이면 순환 항목을 정상이나 해당 없음으로 닫을 수 없다(`known_cycle_denied`).
+  빠른 전달(`fastestForwardSeconds`)은 반대로 상한이 있다. 프로필의 빠른 전달 기준(60분) 안일 때만 근거다.
+- 도구 사실은 그 호출이 무엇을 봤는지도 맞아야 한다(`fact_scope`). 후속 흐름(onward_flow)은 알림의 송금·수취 계좌에서 forward로 추적한 결과만, 순환은 그 두 계좌를 지나는 순환만 근거가 된다. 역방향 추적이나 다른 계좌의 순환은 다른 질문의 답이다. 반복 현금도 알림 계좌를 본 도구 사실만 근거가 된다. 조사 절 재검사도 같은 규칙을 쓴다.
+- 룰이 CYCLE을 탐지했거나 알림 계좌의 `cycleCount`가 1 이상이면 순환 항목을 정상이나 해당 없음으로 닫을 수 없다(`known_cycle_denied`). 다른 계좌의 순환은 막지 않는다.
+- `trace_funds` forward의 `forwardedShare`는 그 계좌에 처음 돈이 들어온 뒤의 출금만 센다. 그 전의 지급은 받은 돈을 넘긴 것이 아니다.
 - 결론과 체크리스트가 모순되면 거부한다. 도구 인자는 도구별로 허용된 값만 받는다.
 
 **종료 조건** (`evidence_check.loop_decide`, PPT 순서). 결과 판정은 LLM이 결론을 낼 때만 한다. 체크리스트가 다 찼어도 LLM이 더 조사하려 하면 끊지 않는다.
@@ -216,10 +225,10 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 미확인 0개, 의심 2개 이상 | `typology` | `evidence_sufficient` |
 | 미확인 0개, 의심 0개, 정상 2개 이상, LLM 결론 "혐의 없음", 도구 1회 이상 사용 | `human_review` | `no_suspicion_requires_review` (근거 사실 ID 기록) |
 | 그 외 결론 | 사람 검토 | `checklist_incomplete`, `checklist_mixed`, `closure_not_confirmed`, `closure_without_investigation` |
-| 같은 도구·인자 반복, 미확인이 2단계 연속 줄지 않음 | 사람 검토 | `repeated_tool_call`, `unconfirmed_not_decreasing` (`no_progress`) |
+| 같은 도구·인자 반복, 미확인이 2단계 연속 줄지 않음(미확인 0개는 제외) | 사람 검토 | `repeated_tool_call`, `unconfirmed_not_decreasing` (`no_progress`). 정체는 investigator가 결정한 직후에 판정하고, 요청한 도구는 실행하지 않는다(`gate.loop.skippedTool`). 같은 계좌에 더 넓게 부른 앞의 호출에 이미 포함되는 호출(순환 탐색의 홉·창을 줄임, 같은 창·방향 추적의 홉을 줄임)은 검사에서 `covered_tool_call`로 한 번 재시도한다. 앞의 순환 탐색이 상한에 걸렸으면 좁혀 다시 부를 수 있다. 지시문은 처음부터 가장 넓은 범위로 부르게 한다 |
 | LLM 예산·시간 소진 | 사람 검토 | `llm_budget_exhausted`, `deadline_exceeded` |
 
-- 조사 루프는 LLM 호출 2회를 유형 판별과 Judge 몫으로 남긴다(`RESERVED_LLM_CALLS`). 초안은 템플릿이라 LLM을 쓰지 않는다. 도구 3회(`maxIterations`) 뒤에는 도구 없이 결론만 내는 마지막 기회를 한 번 준다.
+- 조사 루프는 LLM 호출 2회를 유형 판별과 Judge 몫으로 남긴다(`RESERVED_LLM_CALLS`). Judge가 켜져 있으면 유형 판별은 재시도해도 Judge의 1회를 쓰지 않는다. 초안은 템플릿이라 LLM을 쓰지 않는다. 도구 3회(`maxIterations`) 뒤에는 도구 없이 결론만 내는 마지막 기회를 한 번 준다.
 - `basic_profile`에 조사용 사실을 추가했다: `flow.topInCounterpartyShare`, `flow.topOutCounterpartyShare`, `amounts.similarAmountCounterparties`.
 
 ### 조사 결과를 초안·Judge·사람에게 넘기기
@@ -229,9 +238,9 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 단계 | 파일 | 하는 일 |
 |---|---|---|
 | 절 작성 | `investigation_section.py` | 알림 사유, 조사 경로, 확인한 사실, 해석, 유형 가설, 사람이 확인할 것을 **고정 문장**으로 쓴다. 의심·정상·해당 없음 판단, 확인한 사실, 알림 사유, 유형 가설 줄에는 사실 ID가, 유형 가설과 인용문 줄에는 문서 청크 ID가 붙고, 절의 `evidence`에서 값과 거래 ID로 풀린다. 안내와 주의 문구, 미확인 항목, 인용된 사실이 없는 조사 경로에는 ID가 없을 수 있다. 모델이 쓴 문장은 넣지 않는다 |
-| 재계산 | `evidence_replay.py` | 알림 그래프와 도구 호출 기록으로 사실을 처음부터 다시 계산한다. `expand_account`로 읽은 거래는 기록에 남은 원본으로 계산하고, 계좌와 기간만 확인한다. 원본 저장소와는 대조하지 않는다. 인용된 사실이 그 거래를 쓰면 절의 `expandedTransactions`에 싣는다 |
+| 재계산 | `evidence_replay.py` | 알림 그래프와 도구 호출 기록으로 사실을 처음부터 다시 계산한다. `expand_account`로 읽은 거래는 기록에 남은 원본으로 계산하고, 계좌와 기간만 확인한다. 원본 저장소와는 대조하지 않는다. 인용된 사실이 그 거래를 쓰면 절의 `expandedTransactions`에 싣는다. 도구 인자가 모델에게 허용한 범위(방향, 창 24·72·168시간, 도구별 홉) 밖이면 `tool_arguments_out_of_range`로 거부한다. 도구는 받은 인자대로 계산하므로, 이 검사가 없으면 1년 창 같은 기록도 그대로 재현됐다 |
 | 검증 | `verify_section` | 사실의 값·거래 ID, 알림 식별자, 체크리스트와 문장의 일치, 인용문과 문서 원문, 확정 표현, Markdown과 해시를 확인한다. 초안이 있는 실행에서 실패하면 `rejected` / `investigation_section_invalid` |
-| Judge | `judge_evidence.py` | rag-service의 입력·지시문·판정 규칙에 조사 항목을 더한다: **의심·정상** 체크리스트 항목(`investigation:*`)과 유형 가설(`typology:*`). "해당 없음"과 "미확인" 항목은 판정하지 않는다. 근거 부족이 아닌 판정은 그 항목 자신의 사실 ID를, 가설은 자신의 문서 청크도 인용해야 한다. 결과의 `parts`에 초안과 조사의 판정을 따로 남긴다 |
+| Judge | `judge_evidence.py` | rag-service의 입력·지시문·판정 규칙에 조사 항목을 더한다: **의심·정상** 체크리스트 항목(`investigation:*`)과 유형 가설(`typology:*`). "해당 없음"과 "미확인" 항목은 판정하지 않는다. 근거 부족이 아닌 판정은 그 항목 자신의 사실 ID를, 가설은 자신의 문서 청크도 인용해야 한다. 이 요구는 각 항목의 질문에도 적어 모델에게 알린다. 지키지 않은 항목은 응답 전체를 버리지 않고 **그 항목만 근거 부족**으로 센다(`own_evidence_downgrades`). 항목에 모델의 판정(`modelVerdict`)과 걸린 검사(`codeCheck`)를 남기고, `judge.downgradedItems`와 보류의 `downgradedItems`에 항목 ID를 적는다. 결과의 `parts`에 초안과 조사의 판정을 따로 남긴다. 같은 원문 절에서 나온 청크가 여러 개면 절 본문(`originalSection`)은 처음 한 번만 싣고, 나머지는 `sameSectionAs`로 그 청크를 가리킨다(`share_sections`, 저장된 실행에서 Judge에 보낸 절 본문의 46%가 중복이었다) |
 | 검토 묶음 | `review_packet.py` | 알림, 종료 사유, 게이트, 체크리스트, 조사 절, 초안, 검증, Judge, 우선순위 재료, 비용과 전체 해시(`packetSha256`) |
 | 게이트 종료 기록 | `closure_record.py` | 게이트가 닫은 알림의 스냅샷 해시, 룰 결과, 게이트 판정, 확인한 신호 사실과 값, 비용과 전체 해시(`recordSha256`). 아래 "게이트 종료 기록" |
 
@@ -247,13 +256,14 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 입력 반려(룰 결과 불일치, 변조된 보조 신호, 정답 필드) | 없음 | 없음 | 없음 | **없음** |
 
 - 초안 전에 보류된 알림은 `human_review`가 조사 절을 만들고 검증해 무엇을 확인했는지 남긴다. 검증하지 못한 절은 보여 주지 않고 오류만 남긴다.
-- 검토 묶음의 `allowedDecisions`는 백엔드 이력 API와 같은 이름(`approved`, `revision_requested`, `rejected`)을 쓴다. 검증된 초안이 없거나 반려된 실행에는 `approved`가 없다.
+- 검토 묶음의 `allowedDecisions`는 백엔드 이력 API와 같은 이름(`approved`, `revision_requested`, `rejected`)을 쓴다. 검증된 초안이 없거나 반려된 실행, Judge가 보류하거나 실패한 실행에는 `approved`가 없다. Judge를 켜지 않은 실행은 검증만으로 승인할 수 있다.
+- 검토 묶음의 `run`에는 시작 시각과 묶음까지 걸린 시간(`durationSeconds`), LLM 노드 호출마다 이름·결과·걸린 시간과 시도별 오류 코드·재시도 안내 여부(`llmCalls[].attempts`)가 있다. 응답 문구나 키는 넣지 않는다.
 - 묶음에서 investigator의 판단 이유는 `unverifiedModelNotes`에만 있다. 초안, 조사 절, Judge 입력에는 들어가지 않는다.
 - 그래프 도구의 사실은 거래 ID를 최대 50건까지 기록한다(넘으면 `evidenceTruncated`). 조사 절과 판정 결과의 거래 ID는 기록된 만큼이고, Judge 입력에는 사실마다 최대 12건을 싣는다. `evidenceTxCount`는 기록된 건수이고, 상한에 걸려 실제 거래가 더 많은 사실에는 `evidenceTxCountIsMinimum`을 붙인다. 저장된 실모델 실행 52회의 마지막 체크리스트가 인용한 사실 459개 중 16개가 상한에 걸렸다.
 - Judge가 켜진 실행에서 문서 원문 스냅샷을 확인하지 못한 가설 인용은 Judge에 넘기지 않고 보류한다(`judge_evidence_unavailable`).
 
 **아직 연결되지 않은 것**
-- 시연 화면과 저장본은 Spring → rag-service Judge(`/v1/rag/reports/judge`) 경로를 쓴다. 조사 항목은 agent-service의 `report_judge`에만 들어가므로 **화면, 화면의 Judge 판정, 저장본에는 나오지 않는다.** 검토 묶음을 읽는 백엔드 코드는 PR #9(`feature/agent-packet-link`, 병합 전)에 있고, 화면 표시는 없다.
+- 시연 화면과 저장본은 Spring → rag-service Judge(`/v1/rag/reports/judge`) 경로를 쓴다. 조사 항목은 agent-service의 `report_judge`에만 들어가므로 **화면, 화면의 Judge 판정, 저장본에는 나오지 않는다.** 검토 묶음을 읽는 백엔드 코드는 PR #9(`feature/agent-packet-link`, 병합 전), 조사 묶음 카드는 프론트 PR #7에 있다. PR #9가 없는 백엔드에서는 묶음 조회가 404라 카드가 숨겨진다.
 - 이 브랜치의 백엔드는 Spring이 준비한 검증된 초안(`reviewId`)이 있어야 결정을 저장하고, 저장 요청에 `packetSha256` 자리가 없다. PR #9가 `packetSha256`과 초안 없는 결정 저장을 더한다.
 - 게이트 종료 기록을 읽는 화면이나 표본을 뽑아 점검하는 기능은 없다.
 
@@ -269,13 +279,14 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 ```
 
 - **입력**: 응답의 `graph`와 `ruleResult`를 바꾸지 않고 쓴다. 묶음의 `identity`에 있는 `graphSha256`, `ruleResultSha256`, `targetTxId`가 그 조회 결과와 다르면 저장하지 않는다. `identity.snapshotId`는 에이전트의 ID이며 Spring의 snapshotId가 아니다.
-- **추가 조회를 하면 그래프가 바뀐다.** 사람이 결정할 화면과 같은 조회 결과로 조사해야 해시가 맞는다. `--expand-account`는 주어진 순서대로 추가 조회한 뒤의 그래프를 쓴다.
+- **추가 조회를 하면 그래프가 바뀐다.** 사람이 결정할 화면과 같은 조회 결과로 조사해야 해시가 맞는다. `--expand-account`는 주어진 순서대로 추가 조회한 뒤의 그래프를 쓴다. 조회와 추가 조회마다 응답의 대상 거래가 `--tx-id`와 같은지 확인하고, 다르면 `snapshot_target_mismatch`로 멈춘다.
+- **출력 폴더**: 기본은 `data/agent-packets/`이다. 백엔드는 같은 조회 결과의 묶음이 여럿이면 `createdAt`이 가장 늦은 것을 쓰므로, 시험 실행(모델 없음 등)은 `--output-dir`로 다른 폴더에 저장한다.
 - **룰**: 백엔드의 룰 결과를 그대로 쓴다. 백엔드는 기본 설정(24시간)이고 이 문서의 평가는 V2(7일)이므로, V2에서는 알림인 거래가 여기서는 룰 미탐지로 닫힐 수 있다.
 - **해시**: 파일에는 `packetSha256`이 없고, 파일 이름이 **파일 바이트의 SHA-256**이다. 읽는 쪽은 바이트를 해시한다. 파싱 후 다시 직렬화하면 Java에서는 0.001 미만 소수(`9.36E-4`)와 제어 문자(`\u001F`)의 표기가 달라 해시가 어긋난다. 파일은 1MB까지이고, 임시 파일에 쓴 뒤 이름을 바꿔 쓰다 만 파일이 보이지 않는다.
 - **RAG 버전**: 백엔드와 같은 rag-service로 실행해야 한다. 이 브랜치(`546f982` 기반)의 rag-service는 근거 정책 v2로 만든 색인을 거부한다(`corpus_unreadable`). 공통 시연은 `codex/common-review-demo`와 합친 트리에서 실행한다.
 - **위험 점수**: 응답의 `hybridScore`를 대상·시각·그래프 해시가 모두 같을 때만 쓴다. 점수가 높고 세탁 신호가 있으면 게이트가 `fast_track`으로 보내 **조사와 체크리스트가 없다**. 체크리스트를 보려면 `--score none`으로 실행한다.
 - **모델**: 기본은 `offline`(호출 0회, `llm_not_configured` 보류 묶음)이다. `openai`에서만 호출하고, 키가 들어간 묶음은 저장하지 않는다.
-- **계좌 추가 조회 도구**(`expand_account`)는 원본 저장소를 붙이지 않아 거래를 더하지 않는다.
+- **계좌 추가 조회 도구**(`expand_account`)는 원본 저장소를 붙이지 않으므로 모델에게 보여 주지 않는다.
 - **종료 코드**: 0 저장함 / 2 입력·색인·저장 오류 / 3 묶음 없음: 입력 반려, 또는 게이트 종료(종료 기록은 저장하고 요약의 `closureFile`에 경로를 적는다).
 
 ### 게이트 종료 기록 (`closure_record.py`)
@@ -292,6 +303,22 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 ```powershell
 .venv\Scripts\python -B agent-service/run_investigations.py --env-file .env --per-label 4 --seed 99 --output artifacts/agent-investigation/<새이름>.json
 ```
+
+### 공통 시연 실모델 확인 (2026-12-09, 벤치마크 아님)
+
+`codex/team-share-20261207`(색인 `6e0e01fd…`)과 합친 트리에서, 백엔드가 계좌를 한 번 추가 조회한 그래프(순환 송금 72건, 반복 입금 56건)로 `run_packet.py --mode openai`를 실행했다. 같은 입력을 여러 번 돌려 결과가 바뀌는지 봤다.
+
+| 실행 | 수정 전 | 수정 후 |
+|---|---|---|
+| 순환 송금, 시연 점수 사용(`fast_track`) | Judge 응답 3회 중 2회가 `hypothesis_document_not_cited`로 거부. 유형 가설이 STR 정의·법 제4조를 인용 | 5회 모두 Judge 응답 수용. 초안 판정 5/5 통과, 유형 가설 2/5 통과·3/5 근거 부족 |
+| 순환 송금, 점수 없이 조사(`--score none`) | 송금 계좌 기준 `find_cycles` 0건 → 순환 항목 미확인 → `unconfirmed_not_decreasing`(T3 결과는 읽지 않음) | 4회 모두 첫 도구(송금·수취 어느 계좌에서 찾든)로 룰의 2홉 순환(6,960초)을 찾아 순환 항목 의심. 상대 계좌 항목이 미확인으로 남거나(3회) 의심이 순환 하나뿐이라(1회) 사람 검토. 유형 판별까지 가지 못함 |
+| 반복 현금 입금 | 보조 신호로 조사 진입, 5항목 정상 → `no_suspicion_requires_review` | 같음 |
+
+- 고친 것: 섹션 항목 질문에 자기 근거 인용 규칙과 근거 부족 답을 적음, `find_cycles`를 계좌를 지나는 순환으로, typology 근거 문서를 앞 8개 대신 유형 참고 사례 우선 16개로, 정체 판정을 도구 실행 전으로.
+- 유형 가설의 근거 부족은 모델 형식 문제가 아니다. 색인의 순환 참고 사례가 자동차 무역·온라인 도박 업종 사례뿐이라 Judge가 이 거래에 적용할 근거가 없다고 봤다. 일반 순환 거래 유형 원문이 색인에 필요하다.
+- 반복 입금은 체크리스트에 지급 방식(현금)을 다루는 항목이 없어 보조 신호 자체를 판단하지 않았다. 그래서 6번째 항목 `repeat_cash`와 현금 거래 사실을 더했다(위 "체크리스트" 절). 더한 뒤 같은 입력으로 3회 실행하니 3회 모두 현금 항목이 의심(같은 송금인의 현금 입금 4건, 7일)이고 나머지 정상 항목은 그대로였다. 의심이 하나뿐이라 초안까지 가지 않고, 상대 계좌 항목이 미확인으로 남거나(2회) 의심·정상이 섞여(1회) 사람 검토로 끝났다. 순환 송금(점수 없이 조사) 1회에서는 알림 계좌에 현금 거래가 없어 현금 항목이 정상이었다. 두 사례 모두 남은 걸림돌은 상대 계좌 항목의 미확인이다.
+- 그래서 상대 계좌의 관계(알림 계좌로 보낸·받은 건수), 통과 구간 여부(`passThroughFound`), 알림 계좌 밖 상대 수를 더했다. 그 뒤 5회 실행: 순환 송금(점수 없이 조사) 3회 중 2회가 처음으로 유형 판별·초안·Judge까지 갔다(1회는 전 항목 통과, 1회는 유형 가설만 근거 부족). 상대 계좌 항목은 그 2회에서 1547:800910CC0의 빠른 전달(180초)로 의심, 나머지 1회는 여전히 미확인이었다. 반복 입금 2회는 알림 계좌 밖 상대가 0이라 상대 계좌 항목이 해당 없음으로 정리되고, 의심이 현금 하나라 `checklist_mixed`로 사람 검토가 됐다.
+- 묶음의 `run` 기록(같은 날 5회): 실행은 17~23초이고, Judge 호출 한 번이 12~16초로 대부분을 쓴다. Judge가 재시도까지 하면 30초가 넘어 알림당 60초 상한에 가까워진다.
 
 ### 검증 구간 실험 결과 (2026-11-26, 설계 5차·6회 실행, 52건, $0.196, 벤치마크 아님)
 

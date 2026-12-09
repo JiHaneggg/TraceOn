@@ -107,15 +107,33 @@ def loop_decide(investigation, budget, now=None):
     call = investigation["toolCalls"][-1]
     if call["refused"] == "repeated_call":
         return "human_review", "repeated_tool_call", {"callId": call["callId"]}
-    counts = [sum(row["status"] == "unconfirmed" for row in decision["checklist"])
-              for decision in investigation["decisions"]]
-    if len(counts) > STALL_STEPS and all(counts[-step] >= counts[-step - 1] for step in range(1, STALL_STEPS + 1)):
-        return "human_review", "unconfirmed_not_decreasing", {"unconfirmedCounts": counts}
+    counts = stalled_counts(investigation)
+    if counts is not None:
+        details = {"unconfirmedCounts": counts}
+        if investigation.get("pendingAction"):
+            details["skippedTool"] = investigation["pendingAction"]["tool"]
+        return "human_review", "unconfirmed_not_decreasing", details
     if remaining_llm_calls(budget) - RESERVED_LLM_CALLS <= 0:
         return "human_review", "llm_budget_exhausted", {}
     if (time.time() if now is None else now) >= budget["deadlineAt"]:
         return "human_review", "deadline_exceeded", {}
     return "investigate", "continue_investigation", {"toolCalls": len(investigation["toolCalls"])}
+
+
+def stalled_counts(investigation):
+    """Unconfirmed counts per decision when they have not shrunk over STALL_STEPS tool results, else None.
+
+    Each decision was made after reading every earlier tool result, so the stall is known as soon
+    as the investigator decides; the graph stops there instead of running a tool whose result no
+    decision would read.
+    """
+    counts = [sum(row["status"] == "unconfirmed" for row in decision["checklist"])
+              for decision in investigation["decisions"]]
+    # Nothing left unconfirmed is not a stall: an investigator that still wants to look is not cut off.
+    if (len(counts) > STALL_STEPS and counts[-1] > 0
+            and all(counts[-step] >= counts[-step - 1] for step in range(1, STALL_STEPS + 1))):
+        return counts
+    return None
 
 
 def decide(context, profile, budget, config, now=None):
@@ -180,6 +198,9 @@ def loop_check(state, investigation):
     route, reason, details = loop_decide(investigation, state["budget"])
     gate = {**state["gate"], "loop": {"reasonCode": reason, **details}}
     if route == "human_review":
-        return {**hold(NODE, HOLD_REASONS[reason], reason, **details), "gate": gate}
+        update = {**hold(NODE, HOLD_REASONS[reason], reason, **details), "gate": gate}
+        if investigation.get("pendingAction"):   # a tool the stall stopped before it ran
+            update["investigation"] = {**investigation, "pendingAction": None}
+        return update
     return {"route": route, "gate": gate,
             "trace": [{"node": NODE, "phase": "loop", "outcome": route, "reasonCode": reason, "llmCalls": 0}]}
