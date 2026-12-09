@@ -91,7 +91,8 @@ def suspicious(payload):
         "onward_flow": ("suspicious", ["profile.sender.forwarding.passThroughRatio"]),
         "source_pattern": ("benign", ["profile.receiver.flow.inCounterparties"]),
         "counterparty_role": ("not_applicable", ["profile.sender.flow.outCount"]),
-        "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"])}, "suspicious")
+        "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"]),
+        "repeat_cash": ("benign", ["profile.receiver.cash.inCount"])}, "suspicious")
 
 
 def cycle_hypothesis(payload):
@@ -102,7 +103,8 @@ NO_SUSPICION = {"onward_flow": ("benign", ["profile.receiver.flow.outCount"]),
                 "source_pattern": ("benign", ["profile.receiver.flow.topInCounterpartyShare"]),
                 "circularity": ("not_applicable", ["profile.receiver.flow.outCount"]),
                 "counterparty_role": ("benign", ["inv.T1.hints"]),
-                "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"])}
+                "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"]),
+                "repeat_cash": ("benign", ["profile.receiver.cash.inCount"])}
 
 
 class HighRisk:
@@ -164,7 +166,7 @@ class HandoffTests(unittest.TestCase):
         items = {item["itemId"]: item for item in payload["items"]}
         self.assertEqual({key for key in items if key.startswith(("investigation:", "typology:"))},
                          {"investigation:circularity", "investigation:onward_flow", "investigation:source_pattern",
-                          "investigation:amount_pattern", "typology:cycle"})
+                          "investigation:amount_pattern", "investigation:repeat_cash", "typology:cycle"})
         self.assertEqual(items["investigation:circularity"]["factIds"], lines["circularity"]["factIds"])
         self.assertLessEqual(set(items["typology:cycle"]["chunkIds"]), {row["chunkId"] for row in payload["sources"]})
         # The model is told the citation rule that own_evidence_downgrades enforces, on each section item.
@@ -290,7 +292,7 @@ class HandoffTests(unittest.TestCase):
         self.assertIs(packet["sectionVerification"]["valid"], True)
         lines = packet["investigationSection"]["lines"]
         self.assertEqual({line["itemId"] for line in lines if line.get("status") == "benign"},
-                         {"onward_flow", "source_pattern", "counterparty_role", "amount_pattern"})
+                         {"onward_flow", "source_pattern", "counterparty_role", "amount_pattern", "repeat_cash"})
         self.assertTrue(all(line["factIds"] for line in lines if line.get("status") == "benign"))
         texts = [line["text"] for line in lines if line["section"] == "review"]
         self.assertIn(LOOP_NOTES["no_suspicion_requires_review"], texts)
@@ -307,7 +309,9 @@ class HandoffTests(unittest.TestCase):
                                                "inv.T1.hop2Transactions"]),
                 "circularity": ("benign", ["profile.receiver.flow.outCount"]),
                 "counterparty_role": ("not_applicable", ["profile.receiver.flow.inCount"]),
-                "amount_pattern": ("suspicious", ["profile.receiver.amounts.largestSimilarAmountGroup"])}, "suspicious")
+                "amount_pattern": ("suspicious", ["profile.receiver.amounts.largestSimilarAmountGroup"]),
+                "repeat_cash": ("suspicious", ["alert.signal.repeatCashDeposit.transactionCount",
+                                               "profile.receiver.cash.largestSameCounterpartyGroup"])}, "suspicious")
 
         trace = lambda payload: answer(call_tool(  # noqa: E731
             "trace_funds", "910:DEMO0A", direction="forward", hops=2, windowHours=168))
@@ -325,6 +329,36 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(judged["typology:other"]["evidenceTxIds"], sorted(four))
         self.assertIn("보조 검토 신호", packet["investigationSection"]["markdown"])
         self.assertEqual(packet["priority"]["reviewSignals"], ["repeatCashDeposit"])
+
+    def test_repeat_cash_hypothesis_rests_on_the_signal_or_the_confirmed_cash_facts(self):
+        cash_fact, signal_fact = "profile.receiver.cash.largestSameCounterpartyGroup", "alert.signal.repeatCashDeposit.transactionCount"
+
+        def step(payload):
+            return answer(CONCLUDE, {
+                "source_pattern": ("benign", ["profile.receiver.flow.inCounterparties"]),
+                "onward_flow": ("suspicious", ["inv.T1.hop2Transactions"]),
+                "circularity": ("benign", ["profile.receiver.flow.outCount"]),
+                "counterparty_role": ("not_applicable", ["profile.receiver.flow.inCount"]),
+                "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"]),
+                # The cash count of 0 shows nothing; only the four deposits from one sender do.
+                "repeat_cash": ("suspicious", [cash_fact, "profile.receiver.cash.outCount"])}, "suspicious")
+
+        trace = lambda payload: answer(call_tool(  # noqa: E731
+            "trace_funds", "910:DEMO0A", direction="forward", hops=2, windowHours=168))
+        hypothesis = lambda payload: {"choice": "repeat_cash", "factIds": [cash_fact],  # noqa: E731
+                                      "chunkIds": [payload["sources"][0]["chunkId"]]}
+        model = Model([trace, step], hypothesis)
+        result = self.run_flow(repeat_deposit_alert(forwarded=True), model)
+        self.assertEqual(model.payloads["typology"][0]["observedPatterns"],
+                         {signal_fact: "repeat_cash", cash_fact: "repeat_cash"})
+        self.assertEqual(result["status"], "completed")
+        packet = self.check_packet(result)
+        line = next(line for line in packet["investigationSection"]["lines"] if line["kind"] == "hypothesis")
+        self.assertIn("반복 현금 입금(repeat_cash)", line["text"])
+        self.assertEqual(line["factIds"], [cash_fact])
+        judged = {item["itemId"]: item for item in packet["judge"]["items"]}
+        four = repeat_deposit_alert()["graph"]["meta"]["repeatCashDeposit"]["evidenceTxIds"]
+        self.assertEqual(judged["typology:repeat_cash"]["evidenceTxIds"], sorted(four))
 
     def test_uncertain_typology_keeps_the_checklist_for_the_reviewer(self):
         model = Model([find_cycles, suspicious], {"choice": "uncertain", "factIds": [], "chunkIds": []})

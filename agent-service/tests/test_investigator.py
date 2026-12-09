@@ -104,6 +104,8 @@ class ValidatorTests(unittest.TestCase):
                 ("source_pattern", "profile.receiver.timing.maxTxInBurstWindow", 1),
                 ("amount_pattern", "profile.receiver.amounts.justBelowThresholdCount", 0),
                 ("amount_pattern", "profile.receiver.amounts.similarAmountCounterparties", 1),
+                ("repeat_cash", "profile.receiver.cash.inCount", 1),
+                ("repeat_cash", "profile.receiver.cash.largestSameCounterpartyGroup", 1),
                 ("counterparty_role", "profile.receiver.forwarding.fastestForwardSeconds", 600000)):
             with self.subTest(item=item, fact=fact):
                 with self.assertRaisesRegex(LLMOutputError, "suspicion_contradicted_by_value"):
@@ -111,6 +113,7 @@ class ValidatorTests(unittest.TestCase):
         check("circularity", "inv.T1.cycleCount", 1)
         check("onward_flow", "profile.receiver.forwarding.passThroughDelaySeconds", 0)   # at once is not "none"
         check("source_pattern", "profile.receiver.flow.inCounterparties", 2)
+        check("repeat_cash", "profile.sender.cash.largestSameCounterpartyGroup", 4)
         check("counterparty_role", "profile.receiver.forwarding.fastestForwardSeconds", 180)   # within the hour
         for status in ("benign", "not_applicable"):
             with self.assertRaisesRegex(LLMOutputError, "known_cycle_denied"):
@@ -138,7 +141,8 @@ class ValidatorTests(unittest.TestCase):
         for item, call, rows in (
                 ("onward_flow", {"accountKey": own, **forward, "direction": "backward"}, share),  # where it came from
                 ("onward_flow", {"accountKey": "900:X", **forward}, share),                      # someone else's money
-                ("circularity", {"accountKey": "900:X", "hops": 3, "windowHours": 168}, cycles)):  # someone else's cycle
+                ("circularity", {"accountKey": "900:X", "hops": 3, "windowHours": 168}, cycles),  # someone else's cycle
+                ("repeat_cash", {"accountKey": "900:X"}, [("inv.T1.cash.inCount", 6)])):          # someone else's cash
             with self.subTest(item=item, call=call):
                 with self.assertRaisesRegex(LLMOutputError, "suspicion_contradicted_by_value"):
                     check(item, "suspicious", rows[0][0], [call], rows)
@@ -147,6 +151,7 @@ class ValidatorTests(unittest.TestCase):
               [("inv.T1.forwarding.passThroughRatio", "0.9500")])   # a profile has no direction
         check("circularity", "suspicious", "inv.T1.cycleCount", [{"accountKey": "900:S", "hops": 3, "windowHours": 168}],
               cycles)
+        check("repeat_cash", "suspicious", "inv.T1.cash.inCount", [{"accountKey": own}], [("inv.T1.cash.inCount", 6)])
         # A cycle elsewhere does not stop the alert's own accounts from being found free of cycles.
         check("circularity", "benign", "inv.T2.cycleCount",
               [{"accountKey": "900:X", "hops": 3, "windowHours": 168}, {"accountKey": own, "hops": 4, "windowHours": 168}],
@@ -208,7 +213,7 @@ class SchemaTests(unittest.TestCase):
 
 RESOLVED_BENIGN = {"onward_flow": ("benign", ["F1"]), "source_pattern": ("benign", ["F2"]),
                    "circularity": ("not_applicable", ["F3"]), "counterparty_role": ("benign", ["F4"]),
-                   "amount_pattern": ("not_applicable", ["F5"])}
+                   "amount_pattern": ("not_applicable", ["F5"]), "repeat_cash": ("benign", ["F6"])}
 
 
 class LoopDecisionTests(unittest.TestCase):
@@ -247,7 +252,7 @@ class LoopDecisionTests(unittest.TestCase):
     def test_benign_review_evidence_requires_an_investigation_and_model_conclusion(self):
         closing = self.decide(step(tool("account_profile", "900:A")), step(CONCLUDE, "no_suspicion", **RESOLVED_BENIGN))
         self.assertEqual(closing[:2], ("human_review", "no_suspicion_requires_review"))
-        self.assertEqual(closing[2]["benignBasisFactIds"], ["F1", "F2", "F4"])
+        self.assertEqual(closing[2]["benignBasisFactIds"], ["F1", "F2", "F4", "F6"])
         unsure = self.decide(step(tool("account_profile", "900:A")), step(CONCLUDE, "undetermined", **RESOLVED_BENIGN))
         self.assertEqual(unsure[:2], ("human_review", "closure_not_confirmed"))
         hasty = self.decide(step(CONCLUDE, "no_suspicion", **RESOLVED_BENIGN))
@@ -283,14 +288,16 @@ class InvestigationLoopTests(unittest.TestCase):
                       "amount_pattern": ("suspicious", ["profile.receiver.amounts.justBelowThresholdCount"]),
                       "onward_flow": ("benign", ["profile.receiver.flow.outCount"]),
                       "circularity": ("not_applicable", ["inv.T1.hop1Transactions"]),
-                      "counterparty_role": ("not_applicable", ["profile.sender.flow.outCount"])}
+                      "counterparty_role": ("not_applicable", ["profile.sender.flow.outCount"]),
+                      # Four cash deposits from four senders reached the mule earlier in the window.
+                      "repeat_cash": ("suspicious", ["profile.receiver.cash.inCount"])}
         llm = FakeLLM(step(tool("trace_funds", "900:FANIN-MULE", direction="backward", hops=2, windowHours=168)),
                       step(CONCLUDE, "suspicious", **suspicious))
         result = self.run_loop("fan_in_mule", 0.2, llm)
         self.assertEqual((result["status"], result["route"]), ("running", "typology"))
         self.assertEqual(self.nodes(result), ["alert_context", "basic_profile", "evidence_check", "investigator",
                                               "graph_tools", "evidence_check", "investigator", "evidence_check"])
-        self.assertEqual(result["gate"]["loop"]["suspiciousItems"], ["source_pattern", "amount_pattern"])
+        self.assertEqual(result["gate"]["loop"]["suspiciousItems"], ["source_pattern", "amount_pattern", "repeat_cash"])
         self.assertEqual((result["budget"]["llmCalls"], result["budget"]["iterations"]), (2, 1))
         second = llm.calls[1]
         self.assertIn("inv.T1.hop1Counterparties", {row["factId"] for row in second["payload"]["facts"]})
@@ -301,14 +308,15 @@ class InvestigationLoopTests(unittest.TestCase):
                   "source_pattern": ("benign", ["inv.T1.flow.topInCounterpartyShare"]),
                   "circularity": ("not_applicable", ["inv.T1.flow.outCount"]),
                   "counterparty_role": ("benign", ["inv.T1.hints"]),
-                  "amount_pattern": ("benign", ["inv.T1.amounts.justBelowThresholdCount"])}
+                  "amount_pattern": ("benign", ["inv.T1.amounts.justBelowThresholdCount"]),
+                  "repeat_cash": ("benign", ["inv.T1.cash.inCount"])}
         llm = FakeLLM(step(tool("account_profile", "900:SHOP-STORE")), step(CONCLUDE, "no_suspicion", **benign))
         result = self.run_loop("normal_merchant", 0.9, llm)
         self.assertEqual((result["status"], result["reasonCodes"]), ("held", ["no_suspicion_requires_review"]))
         self.assertEqual(result["hold"]["category"], "review_required")
         self.assertIs(result["humanReviewRequired"], True)
         self.assertEqual(result["gate"]["loop"]["benignBasisFactIds"],
-                         ["inv.T1.amounts.justBelowThresholdCount", "inv.T1.flow.outCount",
+                         ["inv.T1.amounts.justBelowThresholdCount", "inv.T1.cash.inCount", "inv.T1.flow.outCount",
                           "inv.T1.flow.topInCounterpartyShare", "inv.T1.hints"])
 
     def test_repeated_tool_call_is_no_progress(self):

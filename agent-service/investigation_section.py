@@ -25,7 +25,7 @@ HEADINGS = (("trigger", "알림 사유"), ("path", "조사 경로"), ("facts", "
             ("interpretation", "해석"), ("hypothesis", "유형 가설"), ("review", "사람이 확인할 것"),
             ("notice", "안내"))
 ITEM_LABELS = {"onward_flow": "자금 이동", "source_pattern": "자금 출처", "circularity": "순환",
-               "counterparty_role": "상대 계좌 역할", "amount_pattern": "금액 형태"}
+               "counterparty_role": "상대 계좌 역할", "amount_pattern": "금액 형태", "repeat_cash": "현금 거래 반복"}
 NOT_APPLICABLE = "이 알림과 관련이 없는 항목으로 판단했습니다."
 INTERPRETATIONS = {
     "onward_flow": {
@@ -43,8 +43,12 @@ INTERPRETATIONS = {
     "amount_pattern": {
         "suspicious": "여러 상대에 걸쳐 비슷한 금액이 반복되거나 보고 기준 바로 아래 금액이 있습니다.",
         "benign": "여러 상대에 걸친 반복 금액이나 보고 기준 바로 아래 금액은 조회 범위에서 두드러지지 않았습니다."},
+    "repeat_cash": {
+        "suspicious": "알림 계좌에서 현금 거래가 짧은 기간에 반복됐습니다. 현금의 출처와 거래 목적은 자료에 없어 확인해야 합니다.",
+        "benign": "알림 계좌에서 현금 거래가 반복되는 흐름은 조회 범위에서 확인되지 않았습니다."},
 }
-TYPOLOGY_LABELS = {"cycle": "순환", "fan_in": "집금", "fan_out": "분산", "other": "그 밖의 유형"}
+TYPOLOGY_LABELS = {"cycle": "순환", "fan_in": "집금", "fan_out": "분산", "repeat_cash": "반복 현금 입금",
+                   "other": "그 밖의 유형"}
 TOOL_LABELS = {"trace_funds": "자금 추적", "find_cycles": "순환 경로 탐색", "account_profile": "계좌 프로필 조회",
                "expand_account": "계좌 거래 추가 조회"}
 REFUSALS = {"repeated_call": "같은 조회의 반복이라 실행하지 않음", "hop_limit": "조회 단계 상한으로 실행하지 않음",
@@ -76,6 +80,10 @@ FACT_LABELS = {
     "amounts.largestSimilarAmountGroup": "비슷한 금액의 최대 묶음 건수",
     "amounts.similarAmountCounterparties": "비슷한 금액의 상대 계좌 수",
     "amounts.justBelowThresholdCount": "보고 기준 바로 아래 금액 건수",
+    "cash.inCount": "현금으로 받은 건수", "cash.outCount": "현금으로 보낸 건수",
+    "cash.inTotal": "현금으로 받은 합계", "cash.outTotal": "현금으로 보낸 합계",
+    "cash.largestSameCounterpartyGroup": "한 상대와의 최다 현금 거래 건수",
+    "cash.sameCounterpartySpanSeconds": "그 현금 거래의 첫 건부터 마지막 건까지(초)",
     "forwarding.fastestForwardSeconds": "입금 후 가장 빠른 출금까지(초)",
     "forwarding.passThroughRatio": "짧은 구간의 입금 대비 출금 비율",
     "forwarding.passThroughDelaySeconds": "입금 후 첫 출금까지(초)",

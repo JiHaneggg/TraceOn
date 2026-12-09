@@ -18,8 +18,9 @@ from graph_contract import EDGE_FIELDS
 NODE = "graph_tools"
 # Recorded on every tool call. Replay recomputes facts with this code, so a record from tools that
 # computed differently is refused as such rather than reported as tampered. v1 (no field):
-# find_cycles counted only cycles that started and ended at the account.
-TOOLS_VERSION = "graph-tools-v2"
+# find_cycles counted only cycles that started and ended at the account. v2: account_profile had no
+# cash facts.
+TOOLS_VERSION = "graph-tools-v3"
 LEGACY_TOOLS_VERSION = "graph-tools-v1"
 TOOL_SPECS = {
     "trace_funds": {

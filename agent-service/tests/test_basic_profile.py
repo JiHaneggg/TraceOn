@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from support import load_alert
+from support import load_alert, repeat_deposit_alert
 
 from alert_context import alert_context
 from basic_profile import PROFILE_CONFIG, make_basic_profile
@@ -87,6 +87,37 @@ class BasicProfileTests(unittest.TestCase):
                 for hint in second["profile"]["hints"]:
                     self.assertLessEqual(set(hint["factIds"]), set(ids))
                 self.assertTrue(all(row["source"] == "basic_profile" for row in second["evidence"]))
+
+    def test_repeated_cash_deposits_are_counted_per_counterparty_without_a_hint(self):
+        _, update = profiled(repeat_deposit_alert(forwarded=True))
+        ids = [f"TX-91000000{number}" for number in range(1, 5)]
+        for alias, direction in (("sender", "out"), ("receiver", "in")):
+            cash = account(update, alias)["cash"]
+            self.assertEqual((cash[direction + "Count"], cash[direction + "TxIds"]), (4, ids))
+            self.assertEqual((cash["largestSameCounterpartyGroup"], cash["sameCounterpartyTxIds"]), (4, ids))
+            # 2023-04-01T12:00 to 2023-04-08T12:00
+            self.assertEqual(cash["sameCounterpartySpanSeconds"], 7 * 86400)
+            self.assertEqual(cash[direction + "Totals"], {"US Dollar": "411.00"})
+        receiver = {row["factId"]: row for row in update["evidence"] if row["factId"].startswith("profile.receiver.cash.")}
+        self.assertEqual(receiver["profile.receiver.cash.inCount"]["evidenceTxIds"], ids)
+        self.assertEqual(receiver["profile.receiver.cash.outCount"]["value"], 0)   # ACH onward is not cash
+        self.assertEqual(receiver["profile.receiver.cash.inTotal.US Dollar"]["value"], "411.00")
+        self.assertNotIn("profile.receiver.cash.outTotal.US Dollar", receiver)
+        # The gate reads hints; cash adds none, so counting no format as cash leaves them as they are.
+        config = deepcopy(PROFILE_CONFIG)
+        config["cashPaymentFormats"] = []
+        _, without = profiled(repeat_deposit_alert(forwarded=True), config=config)
+        self.assertEqual(account(without, "receiver")["cash"]["inCount"], 0)
+        self.assertEqual(update["profile"]["hints"], without["profile"]["hints"])
+
+    def test_no_cash_means_zero_counts_that_cite_what_was_checked(self):
+        _, update = profiled(SCENARIOS["cycle_layering"]())
+        sender = account(update, "sender")
+        self.assertEqual((sender["cash"]["inCount"], sender["cash"]["outCount"],
+                          sender["cash"]["largestSameCounterpartyGroup"]), (0, 0, 0))
+        rows = {row["factId"]: row for row in update["evidence"]}
+        self.assertEqual(rows["profile.sender.cash.inCount"]["evidenceTxIds"], sender["allTxIds"])
+        self.assertNotIn("profile.sender.cash.sameCounterpartySpanSeconds", rows)
 
     def test_tiny_repository_fixtures_still_profile(self):
         _, update = profiled(load_alert("fan_in"))

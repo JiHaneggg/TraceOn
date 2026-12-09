@@ -12,8 +12,8 @@
 | 2 | `basic_profile` | 코드 | 완료: 유입·유출, 시간 집중도, 입금 후 출금(통과), 금액 패턴, 패턴 힌트, 라우팅 신호(팀 룰+ML 위험 점수, 임베딩 유사도) |
 | 3 | `evidence_check` | 코드 게이트 | 완료: 위험 점수 × 세탁 신호 사실 2×2 분기, 오탐 종료(근거 사실 ID 기록), 안전 규칙 |
 | 4 | 공통 LLM 호출부 | 코드 | 완료: 오류 분류, 제한된 재시도·백오프, 예외 없는 보류, 호출·시간 예산, 토큰·비용 기록, 보류 분류 |
-| 5 | `investigator` + `graph_tools` | LLM + 그래프 도구 | 완료: 도구 4개, 체크리스트 5항목, 코드 검증, 종료 조건(`evidence_check` 루프 검사). 실모델 검증 표본 결과는 아래 "조사 루프" 절 |
-| 6 | `typology` | LLM | PR #4: 룰 사실 ID와 RAG 청크 ID를 함께 인용해 유형 가설(cycle·fan_in·fan_out·other·uncertain). 닫힌 순환이 확인되면 순환 우선 |
+| 5 | `investigator` + `graph_tools` | LLM + 그래프 도구 | 완료: 도구 4개, 체크리스트 6항목, 코드 검증, 종료 조건(`evidence_check` 루프 검사). 실모델 검증 표본 결과는 아래 "조사 루프" 절 |
+| 6 | `typology` | LLM | PR #4: 룰 사실 ID와 RAG 청크 ID를 함께 인용해 유형 가설(cycle·fan_in·fan_out·repeat_cash·other·uncertain). 닫힌 순환이 확인되면 순환 우선. `repeat_cash`는 룰이 없어, 대상 거래의 반복 현금 입금 신호나 체크리스트가 의심으로 확인한 현금 사실을 인용해야 고를 수 있다 |
 | 7 | `str_writer` | 코드 (템플릿) | 완료: rag-service 검토 초안은 그대로 만들고, 그 옆에 체크리스트·유형 가설을 근거 ID로 옮긴 "조사 결과" 절을 둔다. LLM을 쓰지 않는다 |
 | 8 | `verifier` (+ 선택 `report_judge`) | 코드 (+ LLM) | 완료: 초안의 사실·인용 검증, 조사 절의 사실 재계산·원문 대조. Judge는 초안과 조사 항목 일부를 한 번의 호출로 함께 판정. 조사 항목의 실모델 판정은 공통 시연 순환 송금으로만 확인했다(아래 "공통 시연 실모델 확인") |
 | 9 | `human_review` | 사람 | 일부: 사람 검토에 온 알림마다 검토 묶음(`reviewPacket`)을 만든다. 게이트 종료는 묶음 대신 종료 기록을 남기고, 입력 반려는 아무것도 남기지 않는다. 백엔드 연결은 PR #9(병합 전), 화면 표시와 결정 처리는 예정이다 |
@@ -50,10 +50,12 @@ python -m venv .venv
 | 시간 집중도 | 60분 안의 최대 거래 수, 활동 기간 | `profile.sender.timing.maxTxInBurstWindow` |
 | 입금 후 출금 | 가장 짧은 입금→출금 시간, 180분 안에 들어온 돈의 80~120%가 나간 통과 구간 | `profile.receiver.forwarding.passThroughRatio` |
 | 금액 패턴 | ±5% 안의 비슷한 금액 묶음, 보고 기준(1만 달러) 바로 아래 금액 | `profile.receiver.amounts.justBelowThresholdCount` |
+| 현금 거래 | 거래 방식이 현금(`Cash`, `Cash Deposit`)인 받은·보낸 건수와 통화별 합계, 한 상대와 한 방향의 최다 현금 거래 건수와 그 첫·마지막 간격 | `profile.receiver.cash.largestSameCounterpartyGroup` |
 | 유사도 | 과거 세탁 계좌 프로파일과의 코사인 유사도 | 근거 사실이 아니다. 게이트의 경로 결정에만 쓴다 |
 
 - 기준값은 `basic_profile.PROFILE_CONFIG`에 있고 아직 조정하지 않은 기본값이다. 검증 구간 데이터로 조정한다.
 - 패턴 힌트(`FAN_IN_SHAPE`, `PASS_THROUGH`, `JUST_BELOW_THRESHOLD` 등)는 조사할 곳을 알려줄 뿐 판정이 아니다. 각 힌트는 근거 사실 ID를 가진다.
+- 현금 거래 사실은 힌트를 만들지 않는다. 게이트는 힌트만 읽으므로 현금 사실을 더해도 게이트 결과와 수치는 그대로다. 현금 사실은 체크리스트의 `repeat_cash` 근거로만 쓴다. 거래 방식은 돈이 어떻게 움직였는지일 뿐, 현금의 출처나 목적은 데이터에 없다.
 - 유사도 계산은 바꿔 끼울 수 있다. 실제 데이터에는 FastRP 임베딩(`embedding_similarity.py`), 자동 테스트에는 프로파일 특성 벡터(`similarity.FeatureSimilarity`)를 쓴다. 참조 계좌는 학습 구간의 세탁 계좌로만 만든다.
 
 ## 노드 임베딩 (FastRP)
@@ -197,10 +199,10 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | `expand_account` | 계좌 | 원본 색인에서 그 계좌의 과거 거래를 50건 더 읽음. 알림 시각 이전 7일만, 알림 계좌에서 4홉까지 |
 
 - 도구는 알림 시각 이전 거래만 쓴다. 경로는 20개, 사실당 거래 ID는 50개, 작업 그래프는 2,000건이 상한이다. 순환 탐색이 상한에 걸려 0건이면 `cycleSearchTruncated`를 함께 내고, 그때는 순환 항목을 정상·해당 없음으로 닫을 수 없다(`cycle_search_incomplete`).
-- 도구 호출 기록에는 `toolsVersion`(현재 `graph-tools-v2`)이 붙는다. 재계산은 다른 버전의 기록을 `tool_version_mismatch`로 거부한다. v1(필드 없음)의 `find_cycles`는 그 계좌에서 출발해 돌아오는 순환만 셌으므로, 그때 저장한 실행은 지금 코드로 다시 검증되지 않는다.
+- 도구 호출 기록에는 `toolsVersion`(현재 `graph-tools-v3`)이 붙는다. 재계산은 다른 버전의 기록을 `tool_version_mismatch`로 거부한다. v1(필드 없음)의 `find_cycles`는 그 계좌에서 출발해 돌아오는 순환만 셌고, v2의 `account_profile`에는 현금 사실이 없었으므로, 그때 저장한 실행은 지금 코드로 다시 검증되지 않는다.
 - 합성 테스트에는 `NoExpansionSource`(서브그래프만), 실제 데이터에는 `IndexSource`(원본 색인)를 쓴다.
 
-**체크리스트 5항목** (`investigator.CHECKLIST`): `onward_flow`(경유·통과), `source_pattern`(집금·분산), `circularity`(순환), `counterparty_role`(주요 상대 계좌가 경유 계좌인지, 흐름 사실로 판단), `amount_pattern`(반복 금액·기준 이하 쪼개기). 상태는 `suspicious`, `benign`, `not_applicable`, `unconfirmed`다.
+**체크리스트 6항목** (`investigator.CHECKLIST`): `onward_flow`(경유·통과), `source_pattern`(집금·분산), `circularity`(순환), `counterparty_role`(주요 상대 계좌가 경유 계좌인지, 흐름 사실로 판단), `amount_pattern`(반복 금액·기준 이하 쪼개기), `repeat_cash`(알림 계좌의 현금 거래 반복, 특히 같은 상대의 반복 현금 입금. 현금 사실 `cash.*`로 판단). 상태는 `suspicious`, `benign`, `not_applicable`, `unconfirmed`다.
 
 **코드 검증** (위반하면 `output` 오류로 1회 재시도 후 보류):
 - `unconfirmed`가 아니면 근거 사실 ID를 하나 이상 인용한다. 입력에 없는 ID는 거부한다.
@@ -208,7 +210,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 - 항목마다 의심 근거로 인정하는 사실 종류가 정해져 있다(`SUSPICION_EVIDENCE`). 모양 힌트나 상대 계좌 수만으로는 경유 계좌로 보지 않는다.
 - 의심 근거는 값으로도 의심을 보여야 한다(`shows_suspicion`). 순환 0건, 상대 1개, 후속 거래 0건은 종류가 맞아도 근거가 아니다. 조정한 기준이 아니라 논리적 최소값이다.
   빠른 전달(`fastestForwardSeconds`)은 반대로 상한이 있다. 프로필의 빠른 전달 기준(60분) 안일 때만 근거다.
-- 도구 사실은 그 호출이 무엇을 봤는지도 맞아야 한다(`fact_scope`). 후속 흐름(onward_flow)은 알림의 송금·수취 계좌에서 forward로 추적한 결과만, 순환은 그 두 계좌를 지나는 순환만 근거가 된다. 역방향 추적이나 다른 계좌의 순환은 다른 질문의 답이다. 조사 절 재검사도 같은 규칙을 쓴다.
+- 도구 사실은 그 호출이 무엇을 봤는지도 맞아야 한다(`fact_scope`). 후속 흐름(onward_flow)은 알림의 송금·수취 계좌에서 forward로 추적한 결과만, 순환은 그 두 계좌를 지나는 순환만 근거가 된다. 역방향 추적이나 다른 계좌의 순환은 다른 질문의 답이다. 반복 현금도 알림 계좌를 본 도구 사실만 근거가 된다. 조사 절 재검사도 같은 규칙을 쓴다.
 - 룰이 CYCLE을 탐지했거나 알림 계좌의 `cycleCount`가 1 이상이면 순환 항목을 정상이나 해당 없음으로 닫을 수 없다(`known_cycle_denied`). 다른 계좌의 순환은 막지 않는다.
 - `trace_funds` forward의 `forwardedShare`는 그 계좌에 처음 돈이 들어온 뒤의 출금만 센다. 그 전의 지급은 받은 돈을 넘긴 것이 아니다.
 - 결론과 체크리스트가 모순되면 거부한다. 도구 인자는 도구별로 허용된 값만 받는다.
@@ -311,7 +313,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 
 - 고친 것: 섹션 항목 질문에 자기 근거 인용 규칙과 근거 부족 답을 적음, `find_cycles`를 계좌를 지나는 순환으로, typology 근거 문서를 앞 8개 대신 유형 참고 사례 우선 16개로, 정체 판정을 도구 실행 전으로.
 - 유형 가설의 근거 부족은 모델 형식 문제가 아니다. 색인의 순환 참고 사례가 자동차 무역·온라인 도박 업종 사례뿐이라 Judge가 이 거래에 적용할 근거가 없다고 봤다. 일반 순환 거래 유형 원문이 색인에 필요하다.
-- 반복 입금은 체크리스트에 지급 방식(현금)을 다루는 항목이 없어 보조 신호 자체를 판단하지 않는다.
+- 반복 입금은 체크리스트에 지급 방식(현금)을 다루는 항목이 없어 보조 신호 자체를 판단하지 않았다. 그래서 6번째 항목 `repeat_cash`와 현금 거래 사실을 더했다(위 "체크리스트" 절). 더한 뒤 같은 입력으로 3회 실행하니 3회 모두 현금 항목이 의심(같은 송금인의 현금 입금 4건, 7일)이고 나머지 정상 항목은 그대로였다. 의심이 하나뿐이라 초안까지 가지 않고, 상대 계좌 항목이 미확인으로 남거나(2회) 의심·정상이 섞여(1회) 사람 검토로 끝났다. 순환 송금(점수 없이 조사) 1회에서는 알림 계좌에 현금 거래가 없어 현금 항목이 정상이었다. 두 사례 모두 남은 걸림돌은 상대 계좌 항목의 미확인이다.
 - 묶음의 `run` 기록(같은 날 5회): 실행은 17~23초이고, Judge 호출 한 번이 12~16초로 대부분을 쓴다. Judge가 재시도까지 하면 30초가 넘어 알림당 60초 상한에 가까워진다.
 
 ### 검증 구간 실험 결과 (2026-11-26, 설계 5차·6회 실행, 52건, $0.196, 벤치마크 아님)
