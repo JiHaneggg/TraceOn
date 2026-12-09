@@ -21,7 +21,8 @@ from investigation_section import (FORBIDDEN, INTERPRETATIONS, LOOP_NOTES, NO_CU
                                    build_section, compose, fact_label, render, seal, verify_section)
 from investigation_state import initial_state
 from investigator import CHECKLIST, SCHEMA_NAME, make_graph_tools, new_investigation
-from judge_evidence import OWN_DOCUMENTS, OWN_FACTS, extend_judge_input, own_evidence_downgrades, section_items
+from judge_evidence import (OWN_DOCUMENTS, OWN_FACTS, extend_judge_input, own_evidence_downgrades, section_items,
+                            share_sections)
 from llm_client import LLMOutputError
 from synthetic_graphs import SCENARIOS
 
@@ -565,6 +566,17 @@ class SectionTextTests(unittest.TestCase):
         payload = {"items": [], "facts": [{"factId": "profile.receiver.flow.inCount"}], "transactions": [], "sources": []}
         with self.assertRaises(ValueError):
             extend_judge_input(payload, section, [], [])
+
+    def test_the_judge_reads_each_original_section_once(self):
+        first = {"chunkId": "doc:1", "title": "문서", "originalSection": "절 본문", "highlight": {"start": 0, "end": 2}}
+        second = {"chunkId": "doc:2", "title": "문서", "originalSection": "절 본문", "highlight": {"start": 3, "end": 5}}
+        other = {"chunkId": "doc:9", "title": "문서", "originalSection": "다른 절", "highlight": {"start": 0, "end": 1}}
+        shared = share_sections({"items": [], "sources": [first, second, other]})
+        self.assertEqual(shared["sources"], [first, {"chunkId": "doc:2", "title": "문서", "highlight": {"start": 3, "end": 5},
+                                                     "sameSectionAs": "doc:1"}, other])
+        self.assertIn("sameSectionAs", shared["sourceNote"])
+        alone = {"items": [], "sources": [first, other]}
+        self.assertIs(share_sections(alone), alone)
 
     def test_section_without_judgements_leaves_the_judge_input_alone(self):
         payload = {"items": [1], "facts": [], "transactions": [], "sources": []}

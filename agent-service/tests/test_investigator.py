@@ -5,7 +5,8 @@ from support import HAS_LANGGRAPH
 
 from evidence_check import checklist_outcome, loop_decide
 from investigation_state import make_budget
-from investigator import CHECKLIST, fact_scope, make_validator, response_schema
+from graph_tools import NoExpansionSource, TOOL_SPECS
+from investigator import CHECKLIST, fact_scope, make_validator, offered_tools, response_schema
 from llm_client import LLMOutputError
 from synthetic_graphs import SCENARIOS
 
@@ -73,6 +74,11 @@ class ValidatorTests(unittest.TestCase):
         with self.assertRaises(LLMOutputError) as caught:
             (validate or self.validate)(output)
         self.assertEqual(str(caught.exception), code)
+
+    def test_a_tool_that_was_not_offered_is_refused(self):
+        validate = make_validator(["F1"], ["900:A"], final=False, tools=offered_tools(False))
+        self.assert_rejects(step(tool("expand_account", "900:A")), "invalid_tool_call", validate)
+        validate(step(tool("account_profile", "900:A")))
 
     def test_valid_tool_call_and_conclusion_pass(self):
         self.validate(step(tool("account_profile", "900:A")))
@@ -206,6 +212,12 @@ class SchemaTests(unittest.TestCase):
                     check(value)
         check(response_schema(["F1"], ["900:A"], final=False))
 
+    def test_expand_account_is_offered_only_with_a_transaction_store(self):
+        self.assertEqual(set(offered_tools(True)), set(TOOL_SPECS))
+        self.assertNotIn("expand_account", offered_tools(False))
+        enum = response_schema(["F1"], ["900:A"], False, offered_tools(False))["properties"]["action"]["properties"]["tool"]["enum"]
+        self.assertEqual(set(enum), {*offered_tools(False), None})
+
     def test_final_schema_only_allows_conclude(self):
         schema = response_schema(["F1"], ["900:A"], final=True)
         self.assertEqual(schema["properties"]["action"]["properties"]["type"]["enum"], ["conclude"])
@@ -282,6 +294,17 @@ class InvestigationLoopTests(unittest.TestCase):
 
     def nodes(self, result):
         return [row["node"] for row in result["trace"]]
+
+    def test_the_model_sees_expand_account_only_when_a_store_is_attached(self):
+        from investigation_graph import run_investigation
+        for source, offered in ((None, False), (NoExpansionSource(), True)):
+            llm = FakeLLM(step(CONCLUDE, "no_suspicion", **RESOLVED_BENIGN))
+            run_investigation(SCENARIOS["normal_merchant"](), risk_source=FixedRisk(0.9), gate_config=GATE,
+                              llm_client=llm, graph_source=source)
+            request = llm.calls[0]
+            self.assertEqual("expand_account" in request["payload"]["tools"], offered)
+            self.assertEqual("expand_account" in request["schema"]["properties"]["action"]["properties"]["tool"]["enum"],
+                             offered)
 
     def test_confirmed_suspicion_hands_over_to_typology(self):
         suspicious = {"source_pattern": ("suspicious", ["inv.T1.hop1Counterparties"]),

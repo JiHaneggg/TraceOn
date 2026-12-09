@@ -64,7 +64,7 @@ def build_graph(similarity_source=None, *, risk_source=None, gate_config=None, l
     risk_source: the team's HybridRiskScore (rule+ML), the gate's main routing signal.
     gate_config: evidence_check settings; defaults to the tuned gate_config.json.
     llm_client: LLMClient for the investigator, typology and Judge; None runs the gate only.
-    graph_source: store for expand_account (IndexSource); defaults to subgraph only.
+    graph_source: store for expand_account (IndexSource); without one the tool is not offered.
     call_tool: rag-service AgentTools.call for typology, draft, verification and Judge.
     judge_enabled: run the report Judge after a verified draft.
     """
@@ -81,7 +81,7 @@ def build_graph(similarity_source=None, *, risk_source=None, gate_config=None, l
         builder.add_edge("evidence_check", END)
         return builder.compile(checkpointer=checkpointer)
 
-    builder.add_node("investigator", make_investigator(llm_client))
+    builder.add_node("investigator", make_investigator(llm_client, can_expand=graph_source is not None))
     builder.add_node("graph_tools", make_graph_tools(graph_source))
     builder.add_node("human_review", make_human_review(call_tool))
     classify = "typology" if call_tool is not None else END

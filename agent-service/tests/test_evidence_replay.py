@@ -122,12 +122,29 @@ class ReplayTests(unittest.TestCase):
                 lambda s: edges(s)[0].update(timestamp="2001-01-01T00:00:00"),
                 lambda s: edges(s)[0].update(isLaundering="1")],
             "alert_not_reproducible": [lambda s: s["alert"]["ruleResult"].update(ruleScore=1)],
+            "tool_arguments_out_of_range": [lambda s: calls(s)[1]["arguments"].update(hops=True),
+                                            lambda s: calls(s)[1]["arguments"].update(windowHours=48),
+                                            lambda s: calls(s)[1]["arguments"].pop("direction"),
+                                            lambda s: calls(s)[0]["arguments"].update(hops=2),
+                                            lambda s: calls(s)[0].update(tool="delete_account")],
             "investigation_record_invalid": [lambda s: calls(s)[0].pop("arguments")],
         }
         for code, changes in cases.items():
             for number, change in enumerate(changes):
                 with self.subTest(code=code, number=number):
                     self.assert_fails(code, altered(change))
+
+
+class ReplayArgumentTests(unittest.TestCase):
+    def test_a_call_outside_the_allowed_ranges_is_refused_even_though_it_reproduces(self):
+        """The tools run whatever they are given; the model could never have asked for these."""
+        for action in ({**TRACE, "windowHours": 24 * 365}, {**TRACE, "direction": "sideways"},
+                       {**CYCLES, "hops": 9}):
+            with self.subTest(action=action):
+                state = investigated(SCENARIOS["fan_in_mule"](), action, store=False)
+                with self.assertRaises(ReplayError) as caught:
+                    replay(state["alert"], state["investigation"])
+                self.assertEqual(str(caught.exception), "tool_arguments_out_of_range")
 
 
 if __name__ == "__main__":

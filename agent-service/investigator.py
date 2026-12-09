@@ -146,7 +146,13 @@ def prompt_facts(evidence):
     return [row for _, row in ranked[:MAX_PROMPT_FACTS]]
 
 
-def response_schema(fact_ids, accounts, final):
+def offered_tools(can_expand):
+    """The tools the model may pick. expand_account only with a transaction store attached:
+    without one it can add nothing, and offering it costs a step for no fact."""
+    return {name: spec for name, spec in TOOL_SPECS.items() if can_expand or name != "expand_account"}
+
+
+def response_schema(fact_ids, accounts, final, tools=TOOL_SPECS):
     nullable = lambda kind, values: {"type": [kind, "null"], "enum": [*values, None]}  # noqa: E731
     return {"type": "object", "additionalProperties": False,
             "required": ["checklist", "action", "conclusion", "rationale"],
@@ -160,7 +166,7 @@ def response_schema(fact_ids, accounts, final):
                            "required": ["type", "tool", *ARGUMENT_FIELDS],
                            "properties": {"type": {"type": "string",
                                                    "enum": ["conclude"] if final else ["call_tool", "conclude"]},
-                                          "tool": nullable("string", list(TOOL_SPECS)),
+                                          "tool": nullable("string", list(tools)),
                                           "accountKey": nullable("string", accounts),
                                           "direction": nullable("string", DIRECTIONS),
                                           "hops": nullable("integer", (1, 2, 3, 4)),
@@ -212,9 +218,10 @@ def contradiction(item, status, fact_ids, facts, scope=None):
     return None
 
 
-def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None, scope=None):
+def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None, scope=None, tools=TOOL_SPECS):
     """facts: {factId: row}; without it the cited values are not checked.
-    scope: fact_scope() of the tool calls so far; without it tool facts are not checked for what they looked at."""
+    scope: fact_scope() of the tool calls so far; without it tool facts are not checked for what they looked at.
+    tools: the tools offered (offered_tools); any other is refused."""
     fact_ids, accounts, alert_fact_ids = set(fact_ids), set(accounts), set(alert_fact_ids)
 
     def validate(output):
@@ -242,7 +249,7 @@ def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None, sco
             raise LLMOutputError("conclusion_contradicts_checklist")
         action = output["action"]
         if action["type"] == "call_tool":
-            spec = TOOL_SPECS.get(action["tool"])
+            spec = tools.get(action["tool"])
             if final or spec is None or output["conclusion"] is not None:
                 raise LLMOutputError("invalid_tool_call")
             for field in ARGUMENT_FIELDS:
@@ -258,7 +265,7 @@ def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None, sco
     return validate
 
 
-def build_payload(state, investigation, facts, accounts, final):
+def build_payload(state, investigation, facts, accounts, final, tools=TOOL_SPECS):
     context, gate = state["alertContext"], state.get("gate", {})
     last = investigation["decisions"][-1]["checklist"] if investigation["decisions"] else \
         [{"itemId": item, "status": "unconfirmed", "factIds": []} for item in CHECKLIST]
@@ -276,7 +283,7 @@ def build_payload(state, investigation, facts, accounts, final):
                   for row in facts],
         "tools": {name: {"description": spec["description"], "arguments": list(spec["arguments"]),
                          **({"hops": list(spec["hops"])} if "hops" in spec else {})}
-                  for name, spec in TOOL_SPECS.items()},
+                  for name, spec in tools.items()},
         "argumentRules": {"direction": list(DIRECTIONS), "windowHours": list(WINDOW_HOURS)},
         "accounts": accounts,
         "toolHistory": [{key: call[key] for key in ("callId", "tool", "arguments", "summary", "refused")}
@@ -285,8 +292,10 @@ def build_payload(state, investigation, facts, accounts, final):
     }
 
 
-def make_investigator(client=None):
+def make_investigator(client=None, can_expand=False):
+    """can_expand: a transaction store is attached for expand_account (build_graph's graph_source)."""
     client = client or LLMClient()
+    tools = offered_tools(can_expand)
 
     def investigator(state):
         investigation = state.get("investigation") or new_investigation()
@@ -302,12 +311,13 @@ def make_investigator(client=None):
         alert_fact_ids = [row["factId"] for row in facts if row["source"] == "alert_context"]
         account_keys = [row["accountKey"] for row in accounts]
         result = client.call(name=SCHEMA_NAME, instructions=PROMPT,
-                             payload=build_payload(state, investigation, facts, accounts, final),
-                             schema=response_schema(fact_ids, account_keys, final), max_calls=usable,
+                             payload=build_payload(state, investigation, facts, accounts, final, tools),
+                             schema=response_schema(fact_ids, account_keys, final, tools), max_calls=usable,
                              deadline=budget["deadlineAt"], retry_hints=RETRY_HINTS,
                              validate=make_validator(fact_ids, account_keys, final, alert_fact_ids,
                                                      {row["factId"]: row for row in facts},
-                                                     fact_scope(investigation["toolCalls"], focus_accounts(state))))
+                                                     fact_scope(investigation["toolCalls"], focus_accounts(state)),
+                                                     tools))
         budget = charge_llm(budget, result)
         if result["status"] != "ok":
             return {**llm_hold(NODE, result), "budget": budget, "investigation": investigation}

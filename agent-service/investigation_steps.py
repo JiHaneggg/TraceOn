@@ -12,7 +12,7 @@ from investigation_section import build_section, verify_section
 from investigation_state import charge_llm, hold, llm_hold, remaining_llm_calls
 from investigator import fact_scope, focus_accounts, shows_suspicion
 from judge_evidence import (RETRY_HINTS as JUDGE_RETRY_HINTS, extend_judge_input, own_evidence_downgrades,
-                            part_verdicts, with_transactions)
+                            part_verdicts, share_sections, with_transactions)
 from llm_client import LLMOutputError
 from reports import ReportUnavailable
 from review_packet import build_packet
@@ -231,9 +231,9 @@ def make_report_judge(client, tools):
             section = state["investigationSection"]
             hypothesis = [tools("get_citation", {"chunkId": row["chunkId"], "corpusSha256": identity["corpusSha256"]})
                           for row in section["citations"]]
-            payload = extend_judge_input(
+            payload = share_sections(extend_judge_input(
                 build_judge_input(identity, context, {"facts": facts, "citations": citations}, report),
-                section, hypothesis, state["alert"]["graph"]["edges"])
+                section, hypothesis, state["alert"]["graph"]["edges"]))
             schema = response_schema(payload)
         except (EvidenceError, ValueError, KeyError, TypeError):
             return hold("report_judge", "evidence_insufficient", "judge_evidence_unavailable")

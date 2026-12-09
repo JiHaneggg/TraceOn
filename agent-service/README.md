@@ -196,11 +196,11 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | `trace_funds` | 계좌, 방향(정방향·역방향), 1~2홉, 창 24·72·168시간 | 받은 돈이 어디로 이어졌는지, 어디서 왔는지 시간 순서로 추적 |
 | `find_cycles` | 계좌, 2~4홉, 창 | 그 계좌를 지나는 시간 순서 순환 경로. 계좌가 순환의 어디에 있든 찾고, 같은 순환은 한 번만 센다 |
 | `account_profile` | 계좌 | 아무 계좌나 `basic_profile`과 같은 지표로 측정 |
-| `expand_account` | 계좌 | 원본 색인에서 그 계좌의 과거 거래를 50건 더 읽음. 알림 시각 이전 7일만, 알림 계좌에서 4홉까지 |
+| `expand_account` | 계좌 | 원본 색인에서 그 계좌의 과거 거래를 50건 더 읽음. 알림 시각 이전 7일만, 알림 계좌에서 4홉까지. 거래 저장소(`graph_source`)를 붙인 실행에서만 모델에게 보여 준다(`offered_tools`) |
 
 - 도구는 알림 시각 이전 거래만 쓴다. 경로는 20개, 사실당 거래 ID는 50개, 작업 그래프는 2,000건이 상한이다. 순환 탐색이 상한에 걸려 0건이면 `cycleSearchTruncated`를 함께 내고, 그때는 순환 항목을 정상·해당 없음으로 닫을 수 없다(`cycle_search_incomplete`).
 - 도구 호출 기록에는 `toolsVersion`(현재 `graph-tools-v4`)이 붙는다. 재계산은 다른 버전의 기록을 `tool_version_mismatch`로 거부한다. v1(필드 없음)의 `find_cycles`는 그 계좌에서 출발해 돌아오는 순환만 셌고, v2의 `account_profile`에는 현금 사실이, v3에는 통과 구간 여부와 알림 계좌와의 거래 수가 없었으므로, 그때 저장한 실행은 지금 코드로 다시 검증되지 않는다.
-- 합성 테스트에는 `NoExpansionSource`(서브그래프만), 실제 데이터에는 `IndexSource`(원본 색인)를 쓴다.
+- 합성 테스트에는 `NoExpansionSource`(서브그래프만), 실제 데이터에는 `IndexSource`(원본 색인)를 쓴다. 저장소 없이 실행하면 `expand_account`는 거래를 더할 수 없으므로 도구 목록·응답 형식·검사에서 뺀다. 모델이 그래도 고르면 `invalid_tool_call`로 재시도한다.
 - LLM에 주는 계좌 목록에서 알림 계좌의 직접 상대(distance 1)는 알림 계좌로 보낸 건수와 받은 건수(`sentToAlertAccounts`, `receivedFromAlertAccounts`)를 함께 받고, 알림 계좌와 거래가 많은 순으로 앞에 선다. 상대 계좌에 `account_profile`을 부르면 같은 값이 사실(`alertLink.*`)로 남는다. 주요 상대 계좌를 고르고, 그 계좌가 알림의 어느 쪽인지 알고 판단하게 하려는 것이다.
 
 **체크리스트 6항목** (`investigator.CHECKLIST`): `onward_flow`(경유·통과), `source_pattern`(집금·분산), `circularity`(순환), `counterparty_role`(주요 상대 계좌가 경유 계좌인지, 흐름 사실로 판단), `amount_pattern`(반복 금액·기준 이하 쪼개기), `repeat_cash`(알림 계좌의 현금 거래 반복, 특히 같은 상대의 반복 현금 입금. 현금 사실 `cash.*`로 판단). 상태는 `suspicious`, `benign`, `not_applicable`, `unconfirmed`다.
@@ -236,9 +236,9 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 단계 | 파일 | 하는 일 |
 |---|---|---|
 | 절 작성 | `investigation_section.py` | 알림 사유, 조사 경로, 확인한 사실, 해석, 유형 가설, 사람이 확인할 것을 **고정 문장**으로 쓴다. 의심·정상·해당 없음 판단, 확인한 사실, 알림 사유, 유형 가설 줄에는 사실 ID가, 유형 가설과 인용문 줄에는 문서 청크 ID가 붙고, 절의 `evidence`에서 값과 거래 ID로 풀린다. 안내와 주의 문구, 미확인 항목, 인용된 사실이 없는 조사 경로에는 ID가 없을 수 있다. 모델이 쓴 문장은 넣지 않는다 |
-| 재계산 | `evidence_replay.py` | 알림 그래프와 도구 호출 기록으로 사실을 처음부터 다시 계산한다. `expand_account`로 읽은 거래는 기록에 남은 원본으로 계산하고, 계좌와 기간만 확인한다. 원본 저장소와는 대조하지 않는다. 인용된 사실이 그 거래를 쓰면 절의 `expandedTransactions`에 싣는다 |
+| 재계산 | `evidence_replay.py` | 알림 그래프와 도구 호출 기록으로 사실을 처음부터 다시 계산한다. `expand_account`로 읽은 거래는 기록에 남은 원본으로 계산하고, 계좌와 기간만 확인한다. 원본 저장소와는 대조하지 않는다. 인용된 사실이 그 거래를 쓰면 절의 `expandedTransactions`에 싣는다. 도구 인자가 모델에게 허용한 범위(방향, 창 24·72·168시간, 도구별 홉) 밖이면 `tool_arguments_out_of_range`로 거부한다. 도구는 받은 인자대로 계산하므로, 이 검사가 없으면 1년 창 같은 기록도 그대로 재현됐다 |
 | 검증 | `verify_section` | 사실의 값·거래 ID, 알림 식별자, 체크리스트와 문장의 일치, 인용문과 문서 원문, 확정 표현, Markdown과 해시를 확인한다. 초안이 있는 실행에서 실패하면 `rejected` / `investigation_section_invalid` |
-| Judge | `judge_evidence.py` | rag-service의 입력·지시문·판정 규칙에 조사 항목을 더한다: **의심·정상** 체크리스트 항목(`investigation:*`)과 유형 가설(`typology:*`). "해당 없음"과 "미확인" 항목은 판정하지 않는다. 근거 부족이 아닌 판정은 그 항목 자신의 사실 ID를, 가설은 자신의 문서 청크도 인용해야 한다. 이 요구는 각 항목의 질문에도 적어 모델에게 알린다. 지키지 않은 항목은 응답 전체를 버리지 않고 **그 항목만 근거 부족**으로 센다(`own_evidence_downgrades`). 항목에 모델의 판정(`modelVerdict`)과 걸린 검사(`codeCheck`)를 남기고, `judge.downgradedItems`와 보류의 `downgradedItems`에 항목 ID를 적는다. 결과의 `parts`에 초안과 조사의 판정을 따로 남긴다 |
+| Judge | `judge_evidence.py` | rag-service의 입력·지시문·판정 규칙에 조사 항목을 더한다: **의심·정상** 체크리스트 항목(`investigation:*`)과 유형 가설(`typology:*`). "해당 없음"과 "미확인" 항목은 판정하지 않는다. 근거 부족이 아닌 판정은 그 항목 자신의 사실 ID를, 가설은 자신의 문서 청크도 인용해야 한다. 이 요구는 각 항목의 질문에도 적어 모델에게 알린다. 지키지 않은 항목은 응답 전체를 버리지 않고 **그 항목만 근거 부족**으로 센다(`own_evidence_downgrades`). 항목에 모델의 판정(`modelVerdict`)과 걸린 검사(`codeCheck`)를 남기고, `judge.downgradedItems`와 보류의 `downgradedItems`에 항목 ID를 적는다. 결과의 `parts`에 초안과 조사의 판정을 따로 남긴다. 같은 원문 절에서 나온 청크가 여러 개면 절 본문(`originalSection`)은 처음 한 번만 싣고, 나머지는 `sameSectionAs`로 그 청크를 가리킨다(`share_sections`, 저장된 실행에서 Judge에 보낸 절 본문의 46%가 중복이었다) |
 | 검토 묶음 | `review_packet.py` | 알림, 종료 사유, 게이트, 체크리스트, 조사 절, 초안, 검증, Judge, 우선순위 재료, 비용과 전체 해시(`packetSha256`) |
 | 게이트 종료 기록 | `closure_record.py` | 게이트가 닫은 알림의 스냅샷 해시, 룰 결과, 게이트 판정, 확인한 신호 사실과 값, 비용과 전체 해시(`recordSha256`). 아래 "게이트 종료 기록" |
 
@@ -284,7 +284,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 - **RAG 버전**: 백엔드와 같은 rag-service로 실행해야 한다. 이 브랜치(`546f982` 기반)의 rag-service는 근거 정책 v2로 만든 색인을 거부한다(`corpus_unreadable`). 공통 시연은 `codex/common-review-demo`와 합친 트리에서 실행한다.
 - **위험 점수**: 응답의 `hybridScore`를 대상·시각·그래프 해시가 모두 같을 때만 쓴다. 점수가 높고 세탁 신호가 있으면 게이트가 `fast_track`으로 보내 **조사와 체크리스트가 없다**. 체크리스트를 보려면 `--score none`으로 실행한다.
 - **모델**: 기본은 `offline`(호출 0회, `llm_not_configured` 보류 묶음)이다. `openai`에서만 호출하고, 키가 들어간 묶음은 저장하지 않는다.
-- **계좌 추가 조회 도구**(`expand_account`)는 원본 저장소를 붙이지 않아 거래를 더하지 않는다.
+- **계좌 추가 조회 도구**(`expand_account`)는 원본 저장소를 붙이지 않으므로 모델에게 보여 주지 않는다.
 - **종료 코드**: 0 저장함 / 2 입력·색인·저장 오류 / 3 묶음 없음: 입력 반려, 또는 게이트 종료(종료 기록은 저장하고 요약의 `closureFile`에 경로를 적는다).
 
 ### 게이트 종료 기록 (`closure_record.py`)

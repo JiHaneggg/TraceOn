@@ -28,6 +28,29 @@ OWN_DOCUMENTS = (" supported나 contradicted로 판정하면 이 항목의 factI
                  "함께 인용한다. 이 항목의 문서가 가설을 뒷받침하지 않으면 다른 문서로 대신하지 말고 insufficient로 답한다.")
 
 
+SOURCE_NOTE = ("sources에서 sameSectionAs가 있는 항목은 그 chunkId 항목과 같은 원문 절이라 originalSection을 다시 싣지 않았다. "
+               "그 항목의 originalSection을 원문으로 읽고, highlight는 그 절 안에서 이 chunk의 위치다.")
+
+
+def share_sections(payload):
+    """Each original section once. Chunks of one section carry the whole section (rag-service
+    evidence_lookup), so a draft and a hypothesis that cite several of them repeated it: on the saved
+    runs 46% of the section text sent to the Judge was a repeat. A later source of the same section
+    keeps its own ID, document fields and highlight, and points at the first one for the text."""
+    first, sources = {}, []
+    for row in payload["sources"]:
+        text = row.get("originalSection")
+        if text is not None and text in first:
+            row = {**{key: value for key, value in row.items() if key != "originalSection"},
+                   "sameSectionAs": first[text]}
+        elif text is not None:
+            first[text] = row["chunkId"]
+        sources.append(row)
+    if all("sameSectionAs" not in row for row in sources):
+        return payload
+    return {**payload, "sources": sources, "sourceNote": SOURCE_NOTE}
+
+
 def is_section_item(item_id):
     return item_id.startswith(PREFIXES)
 
