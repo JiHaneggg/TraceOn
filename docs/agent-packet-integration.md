@@ -117,3 +117,23 @@ data/agent-packets/<packetSha256>.json      (compose: /app/agent-packets:ro)
 | 초안 없이 묶음 + 수정 요청·반려 | `allowedDecisions` 안이면 허용 | 동일 (`packet_allowed_decisions`), 밖이면 409 `decision_not_allowed` |
 
 에이전트 초안을 승인하려면 같은 스냅샷에서 Spring 초안을 준비·검증하고 그 `reviewId`와 함께 저장한다. 두 초안이 다르면 `reportMatches=false`로 기록된다.
+
+## 11. 실제 모델 묶음 검증 (2026-12-09)
+
+에이전트가 실제 모델로 만든 샘플 묶음 v2(`에이전트_조사묶음_샘플_20261209_v2`)로 9절의 스크립트를 10절 수정 후 다시 실행했다. 반복 입금 자리는 기본 묶음 `0d8b0066`(의심 없음 경로)을 고정하고, 순환 송금 자리만 바꿔 가며 검증했다. 다섯 번 모두 `verify`와 재시작 후 `restore`(저장본 4개)가 통과했다.
+
+| 순환 송금 묶음 | 조사 결과 | 조사 Judge | `corpusChecked` | `reportMatches` | 허용 결정 |
+|---|---|---|---|---|---|
+| `4b7030cc` (기본) | 통과 | passed, 100점 | true (`6e0e01fd…`) | true (`RPT-a3352900e7cd634d01069bb3`) | 승인·수정 요청·반려 |
+| `41717b56` | `evidence_insufficient` 보류 | held, 50점 | true | true | 승인·수정 요청·반려 |
+| `98a2a132` | `checklist_incomplete` 보류 | 미실행 | false (묶음에 문서 버전 없음) | — | 수정 요청·반려 |
+| `a0f4529b` | `model_failure` 보류 (`llm_output_rejected:hypothesis_document_not_cited`) | 미실행 (`judgeRan: false`) | true | true | 승인·수정 요청·반려 |
+
+확인된 점:
+- 에이전트와 Spring이 같은 스냅샷·색인에서 같은 초안(`reportId` 일치)을 만들고, 백엔드가 그 일치를 저장본에 기록한다.
+- 묶음이 승인을 허용한 세 경우(`4b7030cc`, `41717b56`, `a0f4529b`)에도 초안 없는 승인은 `approval_requires_verified_draft`로 거부됐다. 10절의 수정이 실제 묶음에서 동작한다.
+- 모델 실패(`model_failure`, Judge 미실행)와 Judge 미실행(`checklist_incomplete`)이 `hold`·`judgeRan`으로 구분되어 표시된다.
+
+에이전트 확인 요청: 근거 부족·모델 실패로 보류된 묶음도 `allowedDecisions`에 승인을 넣는다. 백엔드는 Spring 초안 없이는 승인을 받지 않으므로 안전하지만, 의도인지(사람이 Spring 초안을 보고 최종 승인 가능) 확인이 필요하다.
+
+참고: PowerShell에서 `curl.exe ... > NUL`은 실패한다. 미리 호출은 `curl.exe -s -o NUL http://127.0.0.1:18087/api/health`로 한다.

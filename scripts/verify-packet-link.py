@@ -97,7 +97,8 @@ def verify_case(api, name, case):
     require(saved["withDraft"]["link"]["decisionBasis"] == "spring_verified_draft", f"{name}: basis")
     require(saved["withoutDraft"]["link"]["decisionBasis"] == "packet_allowed_decisions", f"{name}: basis")
     return {"txId": case["txId"], "graphSha256": found["graphSha256"], "packetSha256": packet["packetSha256"],
-            "packetCandidates": found["candidates"], "outcome": packet["outcome"], "judgeRan": packet["judgeRan"],
+            "packetCandidates": found["candidates"], "outcome": packet["outcome"], "hold": (packet.get("hold") or {}).get("category"),
+            "judgeRan": packet["judgeRan"],
             "investigationJudge": packet["investigationJudge"], "allowedDecisions": allowed,
             "packetCorpusSha256": packet["identity"].get("corpusSha256"), "corpusChecked": with_draft["link"].get("corpusChecked"),
             "reportMatches": with_draft["link"].get("reportMatches"),
