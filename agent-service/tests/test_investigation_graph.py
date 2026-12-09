@@ -147,14 +147,17 @@ class InvestigationGraphTests(unittest.TestCase):
         self.assertEqual(tool_calls, ["build_evidence_context", "generate_review_report", "verify_review_report",
                                       "get_citation"])
 
-    def test_typology_checks_the_rule_evidence_id_and_closed_cycle_focus(self):
+    def test_typology_checks_the_evidence_id_and_no_longer_forces_a_closed_cycle(self):
         from investigation_steps import check_typology_choice
         from llm_client import LLMOutputError
         observed = {"alert.F1.ruleId": "fan_in", "alert.F2.ruleId": "cycle"}
         with self.assertRaises(LLMOutputError):
             check_typology_choice({"choice": "cycle", "factIds": ["alert.F1.ruleId"]}, observed, "cycle")
         with self.assertRaises(LLMOutputError):
-            check_typology_choice({"choice": "fan_in", "factIds": ["alert.F1.ruleId"]}, observed, "cycle")
+            check_typology_choice({"choice": "fan_in", "factIds": ["alert.F2.ruleId"]}, observed, "cycle")
+        # A closed cycle is looked at first, but another shape the facts show may be chosen.
+        check_typology_choice({"choice": "fan_in", "factIds": ["alert.F1.ruleId"]}, observed, "cycle")
+        check_typology_choice({"choice": "other", "factIds": ["alert.F1.ruleId"]}, observed, "cycle")
         check_typology_choice({"choice": "cycle", "factIds": ["alert.F2.ruleId"]}, observed, "cycle")
         check_typology_choice({"choice": "uncertain", "factIds": []}, observed, "cycle")
         # Repeated cash has no rule: it needs a fact that showed it, like the rule patterns do.
@@ -164,6 +167,33 @@ class InvestigationGraphTests(unittest.TestCase):
             check_typology_choice({"choice": "repeat_cash", "factIds": ["profile.receiver.flow.inCount"]}, cash, None)
         with self.assertRaises(LLMOutputError):
             check_typology_choice({"choice": "repeat_cash", "factIds": list(cash)}, {}, None)
+
+    def test_typology_sees_the_alert_accounts_shape_and_the_cycles_the_investigation_found(self):
+        from investigation_steps import typology_evidence
+
+        def fact(fact_id, value):
+            return {"factId": fact_id, "value": value, "evidenceTxIds": ["T0"], "source": "x"}
+
+        evidence = [fact("profile.receiver.flow.inCounterparties", 5), fact("profile.receiver.flow.outCounterparties", 1),
+                    fact("profile.sender.flow.outCounterparties", 3), fact("profile.sender.flow.inCount", 2),
+                    fact("profile.sender.flow.inCounterparties", 9),
+                    fact("inv.T1.cycleCount", 2), fact("inv.T2.cycleCount", 4), fact("inv.T2.flow.inCounterparties", 9),
+                    fact("profile.receiver.amounts.largestSimilarAmountGroup", 7)]
+        state = {"identity": {"targetTxId": "T0"}, "evidence": evidence,
+                 "alertContext": {"findings": [], "target": {"fromAccountKey": "A", "toAccountKey": "B"}},
+                 "investigation": {"decisions": [{"checklist": []}],
+                                   "toolCalls": [{"callId": "T1", "arguments": {"accountKey": "B"}},
+                                                 {"callId": "T2", "arguments": {"accountKey": "C"}}]}}
+        facts, observed, preferred = typology_evidence(state)
+        # Gathering at the receiver, splitting at the sender, a cycle through an alert account. A count of
+        # one shows nothing, a sender that gathered is not fan-in, and another account's shape is its own.
+        self.assertEqual(observed, {"profile.receiver.flow.inCounterparties": "fan_in",
+                                    "profile.sender.flow.outCounterparties": "fan_out", "inv.T1.cycleCount": "cycle"})
+        self.assertIsNone(preferred)
+        shown = [row["factId"] for row in facts]
+        self.assertEqual(shown[:3], list(observed))
+        self.assertLessEqual({"profile.sender.flow.inCounterparties", "profile.sender.flow.inCount",
+                              "profile.receiver.flow.outCounterparties"}, set(shown[3:6]))
 
     def test_typology_sees_the_typology_references_that_the_context_lists_last(self):
         from investigation_steps import MAX_TYPOLOGY_SOURCES, typology_sources

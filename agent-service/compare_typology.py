@@ -1,4 +1,7 @@
-"""Pre-registered typology accuracy on the V2 holdout's typed laundering alerts (2026-12-09).
+"""Typology accuracy on the V2 typed laundering alerts (2026-12-09).
+
+v1 was pre-registered and run once on the holdout (3/51). v2 adds --split: the typology changes made after
+it are developed on the validation split and checked on the holdout once.
 
 The real flow (gate-v1, its fast track included -> investigation -> typology -> draft -> verification),
 Judge off. Scored against the IBM pattern mapped to cycle / fan_in / fan_out / other, next to two
@@ -20,7 +23,7 @@ if "--rag-service" in sys.argv:
 
 import argparse  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor, as_completed  # noqa: E402
-from contextlib import closing  # noqa: E402
+from contextlib import closing, nullcontext  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
@@ -41,8 +44,10 @@ from llm_client import LLMClient, configuration, read_env_file  # noqa: E402
 from retrieval import Index  # noqa: E402
 from risk_score import DEFAULT_INDEX, HybridRiskScore, sha256_file  # noqa: E402
 from run_packet import DEFAULT_MODEL  # noqa: E402
+from validation_scores import OutOfFoldRisk, validation_scores  # noqa: E402
 
-HOLDOUT = _paths.ROOT / "data" / "evaluation" / "HI-Small-v2" / "holdout.jsonl"
+SAMPLES = {split: _paths.ROOT / "data" / "evaluation" / "HI-Small-v2" / f"{split}.jsonl"
+           for split in ("validation", "holdout")}
 TRUTH = {"CYCLE": "cycle", "FAN-IN": "fan_in", "FAN-OUT": "fan_out"}
 RULE_ORDER = (("CYCLE", "cycle"), ("FAN_IN", "fan_in"), ("FAN_OUT", "fan_out"))
 ANSWERS = {"cycle", "fan_in", "fan_out", "repeat_cash", "other"}
@@ -162,7 +167,10 @@ def main():
     parser.add_argument("--max-cost", type=float, default=1.0)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--plan", type=Path)
+    parser.add_argument("--split", choices=tuple(SAMPLES), default="holdout",
+                        help="validation for development (out-of-fold risk scores), holdout to check once")
     args = parser.parse_args()
+    sample = SAMPLES[args.split]
     live = args.mode == "openai"
     env = read_env_file(args.env_file) if args.env_file else None
     key, model = configuration(env) if live else ("", "")
@@ -171,12 +179,12 @@ def main():
     client = LLMClient(env=env if live else {}, model=(model or DEFAULT_MODEL) if live else None)
     tools = AgentTools(Index(args.corpus))
     config = load_gate_config()
-    stamp = {"experiment": "typology-holdout-v1", "commit": git_head(), "scriptSha256": sha256_file(__file__),
+    stamp = {"experiment": f"typology-{args.split}-v2", "split": args.split, "commit": git_head(), "scriptSha256": sha256_file(__file__),
              "gateConfig": config["version"], "gateConfigSha256": sha256_file(CONFIG_PATH),
              "investigatorPromptSha256": hashlib.sha256(PROMPT.encode("utf-8")).hexdigest(),
              "typologyPromptSha256": hashlib.sha256(TYPOLOGY_PROMPT.encode("utf-8")).hexdigest(),
              "corpusFileSha256": sha256_file(args.corpus), "ragService": str(args.rag_service),
-             "sampleSha256": sha256_file(HOLDOUT), "model": client.model if live else None, "mode": args.mode,
+             "sampleSha256": sha256_file(sample), "model": client.model if live else None, "mode": args.mode,
              "planSha256": sha256_file(args.plan) if args.plan else None, "judge": False}
     progress_path = args.output.with_suffix(".progress.jsonl")
     done = {}
@@ -188,9 +196,10 @@ def main():
     else:
         progress_path.write_text(json.dumps(stamp, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    cases = [json.loads(line) for line in HOLDOUT.read_text(encoding="utf-8").splitlines() if line.strip()]
+    cases = [json.loads(line) for line in sample.read_text(encoding="utf-8").splitlines() if line.strip()]
     rows, alerts, unflagged = [], {}, {}
-    with closing(HybridRiskScore()) as risk:
+    # Validation alerts are scored by models that did not see them, as in the gate's tuning.
+    with (closing(HybridRiskScore()) if args.split == "holdout" else nullcontext(OutOfFoldRisk(validation_scores()))) as risk:
         for case in cases:
             if case["expectedLabel"] != 1 or case["expectedPatternType"] == "UNMAPPED":
                 continue

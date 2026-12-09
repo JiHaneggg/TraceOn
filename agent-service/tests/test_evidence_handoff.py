@@ -302,6 +302,47 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(packet["allowedDecisions"], ["revision_requested", "rejected"])
         self.assertEqual(packet["priority"]["checklistSuspiciousCount"], 0)
 
+    def test_a_held_run_gets_a_cited_hypothesis_for_the_reviewer_and_stays_held(self):
+        def other(payload):
+            shape = next(fact for fact in payload["facts"] if fact["factId"].startswith("profile."))
+            return {"choice": "other", "factIds": [shape["factId"]], "chunkIds": [payload["sources"][0]["chunkId"]]}
+
+        model = Model([profile_first, answer(CONCLUDE, NO_SUSPICION, "no_suspicion")], other)
+        result = self.run_flow(SCENARIOS["normal_merchant"](), model, risk_source=HighRisk())
+        self.assertEqual((result["status"], result["reasonCodes"]), ("held", ["no_suspicion_requires_review"]))
+        self.assertEqual(result["hold"]["reasonCode"], "no_suspicion_requires_review")
+        self.assertEqual([row["outcome"] for row in result["trace"] if row["node"] == "typology"], ["hint"])
+        packet = self.check_packet(result)
+        self.assertEqual(packet["typology"]["choice"], "other")
+        self.assertEqual((packet["report"], packet["judge"]), (None, None))
+        self.assertNotIn("investigation_report_judge", model.payloads)
+        self.assertEqual(packet["allowedDecisions"], ["revision_requested", "rejected"])
+        self.assertIs(packet["sectionVerification"]["valid"], True)
+        line = next(line for line in packet["investigationSection"]["lines"] if line["kind"] == "hypothesis")
+        self.assertIn("(other)", line["text"])
+        self.assertEqual(packet["identity"]["contextId"], result["context"]["contextId"])
+
+    def test_a_failed_or_uncertain_hint_leaves_the_held_run_as_it_was(self):
+        for typology, outcome in ((None, "hint_failed"),
+                                  ({"choice": "uncertain", "factIds": [], "chunkIds": []}, "hint_uncertain")):
+            with self.subTest(outcome=outcome):
+                model = Model([profile_first, answer(CONCLUDE, NO_SUSPICION, "no_suspicion")], typology)
+                result = self.run_flow(SCENARIOS["normal_merchant"](), model, risk_source=HighRisk())
+                self.assertEqual(result["hold"]["reasonCode"], "no_suspicion_requires_review")
+                self.assertEqual([row["outcome"] for row in result["trace"] if row["node"] == "typology"], [outcome])
+                packet = self.check_packet(result)
+                self.assertIsNone(packet["typology"])
+                self.assertEqual(packet["run"]["llmCalls"][-1]["name"], "typology")   # the call is still counted
+
+    def test_no_hint_when_the_model_or_the_budget_cannot_take_another_call(self):
+        from investigation_steps import hint_skip
+        budget = {"llmCalls": 3, "maxLlmCalls": 8, "deadlineAt": float("inf")}
+        self.assertIsNone(hint_skip({"budget": budget, "hold": {"category": "review_required"}}))
+        self.assertEqual(hint_skip({"budget": {**budget, "llmCalls": 8}, "hold": {}}), "llm_budget_exhausted")
+        self.assertEqual(hint_skip({"budget": {**budget, "deadlineAt": 0.0}, "hold": {}}), "deadline_exceeded")
+        for held in ({"errorClass": "quota"}, {"errorClass": "deadline"}, {"category": "budget_exceeded"}):
+            self.assertEqual(hint_skip({"budget": budget, "hold": held}), "model_or_budget_unavailable")
+
     def test_repeat_deposit_candidate_reaches_draft_judge_and_reviewer_with_its_four_transactions(self):
         def step(payload):
             return answer(CONCLUDE, {
