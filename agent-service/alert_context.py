@@ -24,19 +24,22 @@ def alert_context(state):
     except ValueError:
         return _reject("ground_truth_in_input")
     graph, rule_result = alert["graph"], alert["ruleResult"]
+    # ArithmeticError: an amount that is not a number (decimal.InvalidOperation) is bad input, not a crash.
     try:
         checked = score(graph, RuleConfig(**rule_result["config"]))
-    except (ValueError, KeyError, TypeError) as error:
-        return _reject("invalid_alert_input", str(error))
+    except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+        return _reject("invalid_alert_input", str(error) or type(error).__name__)
     if checked != rule_result:
         return _reject("rule_result_mismatch")
-    try:
-        signal = repeat_cash_deposit(graph)
-    except (ValueError, KeyError, TypeError) as error:
-        return _reject("review_signal_mismatch", str(error))
-
     edges = {edge["txId"]: edge for edge in graph["edges"]}
     target = edges[graph["targetTxId"]]
+    missing = [key for key in TARGET_FIELDS if key not in target]
+    if missing:
+        return _reject("invalid_alert_input", "target transaction without " + ", ".join(missing))
+    try:
+        signal = repeat_cash_deposit(graph)
+    except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+        return _reject("review_signal_mismatch", str(error) or type(error).__name__)
     findings = [{"findingId": f"F{number}", "ruleId": finding["ruleId"], "score": finding["score"],
                  "accountKey": finding.get("accountKey"), "evidenceTxIds": finding["evidenceTxIds"],
                  "facts": finding["facts"]}

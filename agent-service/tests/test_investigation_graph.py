@@ -157,6 +157,28 @@ class InvestigationGraphTests(unittest.TestCase):
         check_typology_choice({"choice": "cycle", "factIds": ["alert.F2.ruleId"]}, observed, "cycle")
         check_typology_choice({"choice": "uncertain", "factIds": []}, observed, "cycle")
 
+    def test_typology_sees_the_typology_references_that_the_context_lists_last(self):
+        from investigation_steps import MAX_TYPOLOGY_SOURCES, typology_sources
+
+        def row(chunk, role=None):
+            return {"chunkId": chunk, "section": "s", "text": "t", **({"citationRole": role} if role else {})}
+
+        # As in the cycle demo: twelve reporting and due diligence provisions, then two references.
+        provisions = [row(f"kr:{n}", "primary" if n % 2 else "supporting") for n in range(12)]
+        references = [row("ref:underground", "policy_reference"), row("ref:gambling", "policy_reference")]
+        sources = typology_sources({"citations": provisions + references})
+        self.assertEqual(list(sources)[:2], ["ref:underground", "ref:gambling"])
+        self.assertEqual(sources["ref:underground"]["role"], "policy_reference")
+        self.assertEqual(len(sources), 14)
+        crowded = typology_sources({"citations": provisions * 2 + references})   # duplicates collapse by ID
+        self.assertLessEqual(len(crowded), MAX_TYPOLOGY_SOURCES)
+        self.assertIn("ref:gambling", crowded)
+        many = typology_sources({"citations": [row(f"kr:{n}", "supporting") for n in range(30)] + references})
+        self.assertEqual(len(many), MAX_TYPOLOGY_SOURCES)
+        self.assertIn("ref:gambling", many)
+        # An index without roles keeps its own order.
+        self.assertEqual(list(typology_sources({"citations": [row("a"), row("b")]})), ["a", "b"])
+
     def test_review_ranking_keeps_the_same_budget_and_respects_the_queue(self):
         from evaluate_investigation import review_ranking
 

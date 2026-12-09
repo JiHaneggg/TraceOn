@@ -75,7 +75,14 @@ class AlertContextTests(unittest.TestCase):
         missing_target["graph"]["targetTxId"] = "DOES-NOT-EXIST"
         missing_config = load_alert("cycle")
         del missing_config["ruleResult"]["config"]
-        for alert in (missing_target, missing_config):
+        not_a_number = load_alert("cycle")
+        other = next(edge for edge in not_a_number["graph"]["edges"]
+                     if edge["txId"] != not_a_number["graph"]["targetTxId"])
+        other["amountPaid"] = "abc"
+        no_format = load_alert("cycle")
+        next(edge for edge in no_format["graph"]["edges"]
+             if edge["txId"] == no_format["graph"]["targetTxId"]).pop("paymentFormat")
+        for alert in (missing_target, missing_config, not_a_number, no_format):
             _, update = run(alert)
             self.assertEqual(update["reasonCodes"], ["invalid_alert_input"])
             self.assertTrue(update["trace"][0]["detail"])

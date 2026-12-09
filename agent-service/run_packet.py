@@ -81,13 +81,21 @@ def fetch_snapshot(base_url, tx_id, expand=(), *, hops=2, window_days=7):
         except (URLError, OSError):
             raise SnapshotError("backend_unavailable") from None
 
-    payload = call("/api/graph?" + urlencode({"txId": tx_id, "hops": hops, "windowDays": window_days}))
+    def asked_for(payload):
+        """The backend must answer for the transaction that was asked about, after every expansion too."""
+        graph, rules = payload.get("graph"), payload.get("ruleResult")
+        if (not isinstance(graph, dict) or not isinstance(rules, dict)
+                or not graph.get("targetTxId") == rules.get("txId") == tx_id):
+            raise SnapshotError("snapshot_target_mismatch")
+        return payload
+
+    payload = asked_for(call("/api/graph?" + urlencode({"txId": tx_id, "hops": hops, "windowDays": window_days})))
     for account in expand:
         candidates = {row["accountKey"] for row in payload.get("accountExpansion", {}).get("candidates", [])
                       if row.get("canExpand")}
         if account not in candidates:
             raise SnapshotError("account_not_expandable: choose one of " + ", ".join(sorted(candidates) or ["none"]))
-        payload = call("/api/graph/expand", {"snapshotId": payload["reviewSnapshotId"], "accountKey": account})
+        payload = asked_for(call("/api/graph/expand", {"snapshotId": payload["reviewSnapshotId"], "accountKey": account}))
     return payload
 
 

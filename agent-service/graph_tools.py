@@ -16,13 +16,19 @@ from basic_profile import PROFILE_CONFIG, pattern_hints, profile_account, profil
 from graph_contract import EDGE_FIELDS
 
 NODE = "graph_tools"
+# Recorded on every tool call. Replay recomputes facts with this code, so a record from tools that
+# computed differently is refused as such rather than reported as tampered. v1 (no field):
+# find_cycles counted only cycles that started and ended at the account.
+TOOLS_VERSION = "graph-tools-v2"
+LEGACY_TOOLS_VERSION = "graph-tools-v1"
 TOOL_SPECS = {
     "trace_funds": {
         "description": "Follow money from one account forward (onward transfers after it arrived) or backward "
                        "(where it came from), chronologically, 1-2 hops, within a window before the alert.",
         "arguments": ("accountKey", "direction", "hops", "windowHours"), "hops": (1, 2)},
     "find_cycles": {
-        "description": "Find chronological paths that leave an account and return to it within 2-4 hops.",
+        "description": "Find chronological cycles of 2-4 hops that pass through an account: money that leaves "
+                       "an account and comes back to it, with this account anywhere on the way.",
         "arguments": ("accountKey", "hops", "windowHours"), "hops": (2, 3, 4)},
     "account_profile": {
         "description": "Profile any account: counterparties, bursts, deposit-to-withdrawal time, pass-through, "
@@ -179,41 +185,65 @@ def _trace(call_id, edges, account, arguments, end):
         pieces.append(f"{len(second)} second-hop transfers; {share} of first-hop transfers continued")
     if forward:
         arrived = incoming[account]
-        inflow, outflow = _totals(arrived, "amountReceived", "receivingCurrency"), _totals(first, amount, currency)
+        # Only what left once money had arrived can have been passed on; earlier payments are not forwarding.
+        passed = [edge for edge in first if arrived and _time(edge) >= _time(arrived[0])]
+        inflow, outflow = _totals(arrived, "amountReceived", "receivingCurrency"), _totals(passed, amount, currency)
         arrived_ids = [edge["txId"] for edge in arrived]
         facts += [_fact(call_id, f"inflowInWindow.{code}", str(total), arrived_ids) for code, total in inflow.items()]
         for code in sorted(set(inflow) & set(outflow)):
             if inflow[code] > 0:
                 share = str((outflow[code] / inflow[code]).quantize(RATIO))
-                facts.append(_fact(call_id, f"forwardedShare.{code}", share, arrived_ids + first_ids))
+                facts.append(_fact(call_id, f"forwardedShare.{code}", share,
+                                   arrived_ids + [edge["txId"] for edge in passed]))
                 pieces.append(f"forwarded {share} of {code} inflow")
     return {"facts": [row for row in facts if row["evidenceTxIds"]], "summary": "; ".join(pieces)}
 
 
 def _cycles(call_id, edges, account, arguments, end):
+    """Chronological cycles that pass through the account, wherever on the cycle it sits.
+
+    A cycle starts at the account that sent its earliest transfer and returns there; the money
+    the rule saw leave the receiver and come back through the alert transfer is the same cycle
+    seen from the sender, so both accounts find it.
+    """
     hops, window = arguments["hops"], arguments["windowHours"]
     start = end - timedelta(hours=window)
+    usable = _usable(edges, start, end)
     outgoing = defaultdict(list)
-    for edge in sorted(_usable(edges, start, end), key=lambda e: (e["timestamp"], e["txId"])):
+    for edge in sorted(usable, key=lambda e: (e["timestamp"], e["txId"])):
         outgoing[edge["fromAccountKey"]].append(edge)
-    stack, found, steps = [(account, [], start)], [], 0
-    while stack and steps < MAX_CYCLE_STEPS and len(found) < MAX_PATHS:
-        node, path, previous = stack.pop()
-        visited = {e["fromAccountKey"] for e in path}
-        for edge in outgoing[node]:
-            steps += 1
-            if _time(edge) < previous:
-                continue
-            route = path + [edge]
-            if edge["toAccountKey"] == account:
-                found.append(route)
-            elif len(route) < hops and edge["toAccountKey"] not in visited:
-                stack.append((edge["toAccountKey"], route, _time(edge)))
+    # Every account on a cycle of at most `hops` transfers is within hops // 2 of the account.
+    near = distances(usable, [account])
+    origins = sorted((key for key, steps_away in near.items() if steps_away <= hops // 2),
+                     key=lambda key: (near[key], key))
+    found, seen, steps = [], set(), 0
+    for origin in origins:
+        stack = [(origin, [], start)]
+        while stack and steps < MAX_CYCLE_STEPS and len(found) < MAX_PATHS:
+            node, path, previous = stack.pop()
+            visited = {e["fromAccountKey"] for e in path}
+            for edge in outgoing[node]:
+                if steps >= MAX_CYCLE_STEPS:
+                    break
+                steps += 1
+                if _time(edge) < previous:
+                    continue
+                route = path + [edge]
+                if edge["toAccountKey"] == origin:
+                    key = frozenset(e["txId"] for e in route)
+                    if account in {e["fromAccountKey"] for e in route} and key not in seen:
+                        seen.add(key)
+                        found.append(route)
+                elif len(route) < hops and edge["toAccountKey"] not in visited:
+                    stack.append((edge["toAccountKey"], route, _time(edge)))
     truncated = steps >= MAX_CYCLE_STEPS or len(found) >= MAX_PATHS
     if not found:
-        checked = [edge["txId"] for edge in outgoing[account]] or _account_tx(edges, account)
+        checked = _account_tx(usable, account) or _account_tx(edges, account)
         facts = [_fact(call_id, "cycleCount", 0, checked)]
-        return {"facts": facts, "summary": f"no cycle back to {account} within {hops} hops and {window}h"}
+        if truncated:   # a capped search that found nothing has not shown that there is no cycle
+            facts.append(_fact(call_id, "cycleSearchTruncated", True, checked))
+        return {"facts": facts, "summary": f"no cycle through {account} within {hops} hops and {window}h"
+                                           + (" (search capped)" if truncated else "")}
     shortest = min(found, key=lambda route: (len(route), _time(route[-1]) - _time(route[0])))
     seconds = int((_time(shortest[-1]) - _time(shortest[0])).total_seconds())
     all_ids = [edge["txId"] for route in found for edge in route]
@@ -223,7 +253,7 @@ def _cycles(call_id, edges, account, arguments, end):
              _fact(call_id, "shortestCycleSeconds", seconds, shortest_ids)]
     if truncated:
         facts.append(_fact(call_id, "cycleSearchTruncated", True, all_ids))
-    return {"facts": facts, "summary": f"{len(found)} cycles back to {account}; shortest {len(shortest)} hops in "
+    return {"facts": facts, "summary": f"{len(found)} cycles through {account}; shortest {len(shortest)} hops in "
                                        f"{seconds}s" + (" (search capped)" if truncated else "")}
 
 

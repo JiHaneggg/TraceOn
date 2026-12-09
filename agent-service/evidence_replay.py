@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from alert_context import alert_context
 from basic_profile import make_basic_profile
 from graph_contract import EDGE_FIELDS
-from graph_tools import EXPANSION_DAYS, execute
+from graph_tools import EXPANSION_DAYS, LEGACY_TOOLS_VERSION, TOOLS_VERSION, execute
 from investigation_state import initial_state
 from investigator import focus_accounts, same_call
 
@@ -67,6 +67,8 @@ def _replay(alert, investigation, max_hops):
     for number, call in enumerate(record["toolCalls"], 1):
         if call["callId"] != f"T{number}":
             raise ReplayError("tool_calls_out_of_order")
+        if call.get("toolsVersion", LEGACY_TOOLS_VERSION) != TOOLS_VERSION:
+            raise ReplayError("tool_version_mismatch")   # recorded by tools that computed differently
         if any(same_call(call, earlier) for earlier in record["toolCalls"][:number - 1]):
             if call["refused"] != "repeated_call" or call["factIds"] or call["addedTransactions"]:
                 raise ReplayError("tool_call_not_reproducible")

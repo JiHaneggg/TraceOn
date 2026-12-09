@@ -25,7 +25,7 @@ from langgraph.graph import END, START, StateGraph
 
 from alert_context import alert_context
 from basic_profile import make_basic_profile
-from evidence_check import make_evidence_check
+from evidence_check import make_evidence_check, stalled_counts
 from investigation_state import InvestigationState, initial_state
 from investigation_steps import make_human_review, make_report_judge, make_typology, make_verifier, make_writer
 from investigator import make_graph_tools, make_investigator
@@ -51,7 +51,9 @@ def after_investigator(state):
         return "human_review"
     if state["status"] != "running":
         return "stop"
-    return "tool" if state["investigation"]["pendingAction"] else "check"
+    investigation = state["investigation"]
+    # A stalled checklist is decided before the requested tool runs: no decision would read its result.
+    return "tool" if investigation["pendingAction"] and stalled_counts(investigation) is None else "check"
 
 
 def build_graph(similarity_source=None, *, risk_source=None, gate_config=None, llm_client=None,
@@ -92,7 +94,7 @@ def build_graph(similarity_source=None, *, risk_source=None, gate_config=None, l
                                    "check": "evidence_check"})
     builder.add_edge("graph_tools", "evidence_check")
     if call_tool is not None:
-        builder.add_node("typology", make_typology(llm_client, call_tool))
+        builder.add_node("typology", make_typology(llm_client, call_tool, judge_after=judge_enabled))
         builder.add_node("str_writer", make_writer(call_tool))
         builder.add_node("verifier", make_verifier(call_tool))
         builder.add_conditional_edges("typology", stop_unless_running, {"continue": "str_writer", "stop": "human_review"})

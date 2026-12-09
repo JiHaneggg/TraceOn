@@ -113,6 +113,9 @@ class ReplayTests(unittest.TestCase):
                 lambda s: calls(s)[0].update(refused="hop_limit"),
                 lambda s: calls(s)[1].update(refused="repeated_call")],
             "tool_calls_out_of_order": [lambda s: calls(s).reverse()],
+            # A record from the earlier tools (no version: cycles that started at the account) or another version.
+            "tool_version_mismatch": [lambda s: calls(s)[0].pop("toolsVersion"),
+                                      lambda s: calls(s)[1].update(toolsVersion="graph-tools-v9")],
             "unexplained_transactions": [lambda s: edges(s).append(dict(edges(s)[0], txId="EXP-9"))],
             "expanded_transaction_out_of_scope": [
                 lambda s: edges(s)[0].update(toAccountKey="700:OTHER"),

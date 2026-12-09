@@ -175,6 +175,13 @@ class FetchTests(BackendCase):
         self.assertNotEqual(digest(canonical(payload["graph"])), digest(canonical(self.first["graph"])))
         self.assertEqual(self.server.seen[1], ("POST", "/api/graph/expand", {"snapshotId": "S1", "accountKey": "910:DEMO0B"}))
 
+    def test_an_answer_for_another_transaction_is_refused(self):
+        self.fails("snapshot_target_mismatch", self.url, "TX-000619283")
+        other = {**self.second, "graph": {**self.second["graph"], "targetTxId": "TX-OTHER"},
+                 "ruleResult": {**self.second["ruleResult"], "txId": "TX-OTHER"}}
+        self.server.expanded = (200, {**other, "accountExpansion": {"candidates": []}, "reviewSnapshotId": "S2"})
+        self.fails("snapshot_target_mismatch", self.url, "TX-910000004", ["910:DEMO0B"])
+
     def test_unexpandable_account_is_refused_before_the_request(self):
         for account in ("910:DEMO0A", "910:OTHER"):
             self.fails("account_not_expandable: choose one of 910:DEMO0B", self.url, "TX-910000004", [account])

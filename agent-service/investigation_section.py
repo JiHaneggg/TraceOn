@@ -17,7 +17,7 @@ import _paths  # noqa: F401
 from corpus import canonical, digest
 from evidence_lookup import EvidenceError
 from evidence_replay import ReplayError, replay
-from investigator import CHECKLIST, cited_facts, contradiction
+from investigator import CHECKLIST, cited_facts, contradiction, fact_scope, focus_accounts
 
 SECTION_VERSION = "1.0"
 MAX_QUOTE = 200
@@ -83,7 +83,7 @@ FACT_LABELS = {
     "hop2Transactions": "2단계 거래 수", "hop2Counterparties": "2단계 상대 계좌 수",
     "continuedShare": "다음 단계로 이어진 거래 비율", "inflowInWindow": "조회 구간 입금 합계",
     "forwardedShare": "조회 구간 입금 대비 송금 비율",
-    "cycleCount": "되돌아온 경로 수", "shortestCycleHops": "가장 짧은 순환의 단계 수",
+    "cycleCount": "이 계좌를 지나는 순환 경로 수","shortestCycleHops": "가장 짧은 순환의 단계 수",
     "shortestCycleSeconds": "가장 짧은 순환의 경과 시간(초)", "cycleSearchTruncated": "순환 탐색 상한 도달",
     "hints": "모양 힌트", "addedTransactions": "추가로 읽은 거래 수", "newCounterparties": "새로 나온 계좌 수",
     "ruleId": "탐지 룰", "score": "룰 점수", "counterpartyCount": "상대 계좌 수", "transactionCount": "근거 거래 수",
@@ -242,6 +242,8 @@ def _check_interpretations(state, lines, facts):
     written = [line for line in lines if "itemId" in line]
     if sorted(line["itemId"] for line in written) != sorted(rows):
         return False
+    calls = (state.get("investigation") or {}).get("toolCalls")
+    scope = fact_scope(calls, focus_accounts(state)) if calls else None   # no tool calls, no tool facts
     for line in written:
         row = rows[line["itemId"]]
         if (line["status"], line["factIds"]) != (row["status"], row["factIds"]):
@@ -249,7 +251,7 @@ def _check_interpretations(state, lines, facts):
         if row["status"] != "unconfirmed" and not row["factIds"]:
             return False
         # Same rule as the investigator's validator, on the recomputed values.
-        if contradiction(row["itemId"], row["status"], row["factIds"], facts):
+        if contradiction(row["itemId"], row["status"], row["factIds"], facts, scope):
             return False
     return True
 

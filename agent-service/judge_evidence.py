@@ -17,12 +17,25 @@ PREFIXES = ("investigation:", "typology:")
 NOTE = ("investigation은 조사 에이전트의 체크리스트와 유형 가설이다. inv., profile., alert.로 시작하는 사실의 값과 근거 거래는 "
         "같은 그래프와 도구 호출 기록으로 코드가 다시 계산해 일치를 확인했다. 사실마다 거래는 최대 12건만 싣고, 사실에 기록된 "
         "거래 수를 evidenceTxCount에 적었다. evidenceTxCountIsMinimum이 true인 사실은 기록 상한에 걸려 실제 거래가 그보다 많다. "
-        "거래 수의 차이를 값의 모순으로 보지 않는다. investigation:과 typology: 항목은 그 항목의 factIds와 chunkIds를 근거로 검토한다. "
+        "거래 수의 차이를 값의 모순으로 보지 않는다. investigation:과 typology: 항목은 그 항목의 factIds와 chunkIds를 근거로 검토하고, "
+        "insufficient가 아닌 판정에는 그 항목 자신의 factIds를, typology: 항목은 자신의 chunkIds도 인용한다. "
         "조회 범위에서 확인되지 않았다는 문장은 조회 범위 안의 사실로만 검토하고 범위 밖의 부재를 요구하지 않는다.")
+# What check_section_items enforces, said to the model on the item itself: the shared claim_support
+# question allows facts, paths or passages, so without this a model may support a hypothesis with
+# some other document, and the code then rejects the whole answer.
+OWN_FACTS = (" supported나 contradicted로 판정하면 이 항목의 factIds 중 하나 이상을 인용한다. "
+             "이 항목의 사실로 판단할 수 없으면 다른 사실로 대신하지 말고 insufficient로 답한다.")
+OWN_DOCUMENTS = (" supported나 contradicted로 판정하면 이 항목의 factIds 중 하나 이상과 이 항목의 chunkIds 중 하나 이상을 "
+                 "함께 인용한다. 이 항목의 문서가 가설을 뒷받침하지 않으면 다른 문서로 대신하지 말고 insufficient로 답한다.")
 
 
 def is_section_item(item_id):
     return item_id.startswith(PREFIXES)
+
+
+def _section_item(item_id, text, rule):
+    item = review_item(item_id, "claim_support", text)
+    return {**item, "question": item["question"] + rule}
 
 
 def section_items(section):
@@ -30,10 +43,10 @@ def section_items(section):
     items = []
     for line in section["lines"]:
         if line["kind"] == "interpretation" and line["status"] in {"suspicious", "benign"}:
-            items.append({**review_item("investigation:" + line["itemId"], "claim_support", line["text"]),
+            items.append({**_section_item("investigation:" + line["itemId"], line["text"], OWN_FACTS),
                           "factIds": line["factIds"]})
         elif line["kind"] == "hypothesis":
-            items.append({**review_item("typology:" + line["choice"], "claim_support", line["text"]),
+            items.append({**_section_item("typology:" + line["choice"], line["text"], OWN_DOCUMENTS),
                           "factIds": line["factIds"], "chunkIds": line["chunkIds"]})
     return items
 

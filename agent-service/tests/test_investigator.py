@@ -5,7 +5,7 @@ from support import HAS_LANGGRAPH
 
 from evidence_check import checklist_outcome, loop_decide
 from investigation_state import make_budget
-from investigator import CHECKLIST, make_validator, response_schema
+from investigator import CHECKLIST, fact_scope, make_validator, response_schema
 from llm_client import LLMOutputError
 from synthetic_graphs import SCENARIOS
 
@@ -103,19 +103,54 @@ class ValidatorTests(unittest.TestCase):
                 ("source_pattern", "inv.T1.hop1Counterparties", 1),
                 ("source_pattern", "profile.receiver.timing.maxTxInBurstWindow", 1),
                 ("amount_pattern", "profile.receiver.amounts.justBelowThresholdCount", 0),
-                ("amount_pattern", "profile.receiver.amounts.similarAmountCounterparties", 1)):
+                ("amount_pattern", "profile.receiver.amounts.similarAmountCounterparties", 1),
+                ("counterparty_role", "profile.receiver.forwarding.fastestForwardSeconds", 600000)):
             with self.subTest(item=item, fact=fact):
                 with self.assertRaisesRegex(LLMOutputError, "suspicion_contradicted_by_value"):
                     check(item, fact, value)
         check("circularity", "inv.T1.cycleCount", 1)
         check("onward_flow", "profile.receiver.forwarding.passThroughDelaySeconds", 0)   # at once is not "none"
         check("source_pattern", "profile.receiver.flow.inCounterparties", 2)
+        check("counterparty_role", "profile.receiver.forwarding.fastestForwardSeconds", 180)   # within the hour
         for status in ("benign", "not_applicable"):
             with self.assertRaisesRegex(LLMOutputError, "known_cycle_denied"):
                 check("circularity", "inv.T1.cycleCount", 2, status)
             with self.assertRaisesRegex(LLMOutputError, "known_cycle_denied"):
                 check("circularity", "inv.T1.cycleCount", 0, status, others=[cycle_rule])
             check("circularity", "inv.T1.cycleCount", 0, status, others=[fan_in_rule])
+            capped = {"factId": "inv.T1.cycleSearchTruncated", "value": True, "source": "graph_tools"}
+            with self.assertRaisesRegex(LLMOutputError, "cycle_search_incomplete"):
+                check("circularity", "inv.T1.cycleCount", 0, status, others=[capped])
+
+    def test_tool_facts_count_only_for_what_the_call_looked_at(self):
+        own, forward = "900:R", {"direction": "forward", "hops": 2, "windowHours": 168}
+
+        def check(item, status, cited, calls, rows):
+            scope = fact_scope([{"callId": f"T{n}", "arguments": call} for n, call in enumerate(calls, 1)],
+                               ["900:S", own])
+            rows = [{"factId": fact, "value": value, "source": "graph_tools"} for fact, value in rows]
+            validate = make_validator([row["factId"] for row in rows], ["900:A"], final=False,
+                                      facts={row["factId"]: row for row in rows}, scope=scope)
+            conclusion = "suspicious" if status == "suspicious" else "undetermined"
+            validate(step(CONCLUDE, conclusion, **{item: (status, [cited])}))
+
+        share, cycles = [("inv.T1.continuedShare", "1.0000")], [("inv.T1.cycleCount", 1)]
+        for item, call, rows in (
+                ("onward_flow", {"accountKey": own, **forward, "direction": "backward"}, share),  # where it came from
+                ("onward_flow", {"accountKey": "900:X", **forward}, share),                      # someone else's money
+                ("circularity", {"accountKey": "900:X", "hops": 3, "windowHours": 168}, cycles)):  # someone else's cycle
+            with self.subTest(item=item, call=call):
+                with self.assertRaisesRegex(LLMOutputError, "suspicion_contradicted_by_value"):
+                    check(item, "suspicious", rows[0][0], [call], rows)
+        check("onward_flow", "suspicious", "inv.T1.continuedShare", [{"accountKey": own, **forward}], share)
+        check("onward_flow", "suspicious", "inv.T1.forwarding.passThroughRatio", [{"accountKey": own}],
+              [("inv.T1.forwarding.passThroughRatio", "0.9500")])   # a profile has no direction
+        check("circularity", "suspicious", "inv.T1.cycleCount", [{"accountKey": "900:S", "hops": 3, "windowHours": 168}],
+              cycles)
+        # A cycle elsewhere does not stop the alert's own accounts from being found free of cycles.
+        check("circularity", "benign", "inv.T2.cycleCount",
+              [{"accountKey": "900:X", "hops": 3, "windowHours": 168}, {"accountKey": own, "hops": 4, "windowHours": 168}],
+              [("inv.T1.cycleCount", 2), ("inv.T2.cycleCount", 0)])
 
     def test_checked_status_must_cite_a_fact(self):
         self.assert_rejects(step(CONCLUDE, "undetermined", circularity=("benign", [])), "status_without_fact")
@@ -222,6 +257,10 @@ class LoopDecisionTests(unittest.TestCase):
         calls = [step(tool("account_profile", f"900:{name}")) for name in "ABC"]
         self.assertEqual(self.decide(*calls)[:2], ("human_review", "unconfirmed_not_decreasing"))
 
+    def test_a_complete_checklist_is_never_a_stall(self):
+        calls = [step(tool("account_profile", f"900:{name}"), **RESOLVED_BENIGN) for name in "ABC"]
+        self.assertEqual(self.decide(*calls)[:2], ("investigate", "continue_investigation"))
+
     def test_deadline_stops_the_loop(self):
         budget = make_budget(now=0)
         decision = loop_decide(self.investigation(step(tool("account_profile", "900:A"))), budget,
@@ -278,6 +317,19 @@ class InvestigationLoopTests(unittest.TestCase):
         self.assertEqual((result["status"], result["hold"]["category"], result["hold"]["reasonCode"]),
                          ("held", "no_progress", "repeated_tool_call"))
         self.assertEqual(result["investigation"]["toolCalls"][-1]["refused"], "repeated_call")
+
+    def test_a_stalled_checklist_stops_before_the_tool_that_no_decision_would_read(self):
+        # Three decisions with nothing confirmed: the third was made after two tool results changed
+        # nothing, so its tool request is not run; the run records which tool it skipped.
+        calls = [step(tool("account_profile", f"900:SHOP-{name}")) for name in ("STORE", "C1", "C2")]
+        result = self.run_loop("normal_merchant", 0.9, FakeLLM(*calls))
+        self.assertEqual((result["hold"]["category"], result["hold"]["reasonCode"]),
+                         ("no_progress", "unconfirmed_not_decreasing"))
+        self.assertEqual([call["callId"] for call in result["investigation"]["toolCalls"]], ["T1", "T2"])
+        self.assertIsNone(result["investigation"]["pendingAction"])
+        self.assertEqual(result["gate"]["loop"]["skippedTool"], "account_profile")
+        self.assertEqual((result["budget"]["llmCalls"], result["budget"]["iterations"]), (3, 2))
+        self.assertEqual(self.nodes(result)[-3:], ["investigator", "evidence_check", "human_review"])
 
     def test_after_the_last_tool_call_the_model_may_only_conclude(self):
         llm = FakeLLM(step(tool("account_profile", "900:SHOP-STORE")), step(CONCLUDE, "undetermined"))

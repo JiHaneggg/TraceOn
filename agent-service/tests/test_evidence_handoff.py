@@ -21,7 +21,7 @@ from investigation_section import (FORBIDDEN, INTERPRETATIONS, LOOP_NOTES, NO_CU
                                    build_section, compose, fact_label, render, seal, verify_section)
 from investigation_state import initial_state
 from investigator import CHECKLIST, SCHEMA_NAME, make_graph_tools, new_investigation
-from judge_evidence import check_section_items, extend_judge_input, section_items
+from judge_evidence import OWN_DOCUMENTS, OWN_FACTS, check_section_items, extend_judge_input, section_items
 from llm_client import LLMOutputError
 from synthetic_graphs import SCENARIOS
 
@@ -166,6 +166,12 @@ class HandoffTests(unittest.TestCase):
                           "investigation:amount_pattern", "typology:cycle"})
         self.assertEqual(items["investigation:circularity"]["factIds"], lines["circularity"]["factIds"])
         self.assertLessEqual(set(items["typology:cycle"]["chunkIds"]), {row["chunkId"] for row in payload["sources"]})
+        # The model is told the citation rule that check_section_items enforces, on each section item.
+        self.assertTrue(items["typology:cycle"]["question"].endswith(OWN_DOCUMENTS))
+        self.assertTrue(all(item["question"].endswith(OWN_FACTS) for key, item in items.items()
+                            if key.startswith("investigation:")))
+        self.assertFalse(any(item["question"].endswith((OWN_FACTS, OWN_DOCUMENTS)) for key, item in items.items()
+                             if not key.startswith(("investigation:", "typology:"))))
         given = {row["factId"]: row for row in payload["facts"]}
         self.assertEqual(given["inv.T1.cycleCount"]["value"], facts["inv.T1.cycleCount"]["value"])
         self.assertLessEqual({tx for row in payload["facts"] for tx in row["evidenceTxIds"]},
@@ -349,11 +355,11 @@ class HandoffTests(unittest.TestCase):
         self.assertNotIn("approved", update["reviewPacket"]["allowedDecisions"])
 
     def test_zero_count_cannot_carry_a_suspicion_through_the_model_or_the_section(self):
-        # Searching from the sender misses the cycle that the target transfer closes: the count is 0.
-        def from_sender(payload):
-            return answer(call_tool("find_cycles", payload["accounts"][0]["accountKey"], hops=3, windowHours=168))
+        # A two-hop search cannot see the three-hop cycle that the target transfer closes: the count is 0.
+        def too_short(payload):
+            return answer(call_tool("find_cycles", payload["accounts"][0]["accountKey"], hops=2, windowHours=168))
 
-        result = self.run_flow(load_alert("cycle"), Model([from_sender, suspicious], cycle_hypothesis))
+        result = self.run_flow(load_alert("cycle"), Model([too_short, suspicious], cycle_hypothesis))
         self.assertEqual(result["hold"]["reasonCode"], "llm_output_rejected:suspicion_contradicted_by_value")
         state = deepcopy(result)
         step = suspicious({"facts": [{"factId": "inv.T1.cycleCount"}]})

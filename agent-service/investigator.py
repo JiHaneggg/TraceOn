@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from graph_tools import (ARGUMENT_FIELDS, DIRECTIONS, NODE as TOOLS_NODE, TOOL_SPECS, WINDOW_HOURS,
+from basic_profile import PROFILE_CONFIG
+
+from graph_tools import (ARGUMENT_FIELDS, DIRECTIONS, NODE as TOOLS_NODE, TOOL_SPECS, TOOLS_VERSION, WINDOW_HOURS,
                          NoExpansionSource, candidate_accounts, execute, tool_arguments)
 from investigation_state import RESERVED_LLM_CALLS, charge_llm, hold, llm_hold, remaining_llm_calls
 from llm_client import LLMClient, LLMOutputError
@@ -50,6 +52,11 @@ SUSPICION_MINIMUM = {
     "hop2Transactions": "1", "continuedShare": "0.0001", "forwardedShare.": "0.0001",
     "forwarding.passThroughRatio": "0.0001",
 }
+# Where smaller means more suspicious: forwarding only counts as quick within the profile's quick window.
+SUSPICION_MAXIMUM = {"forwarding.fastestForwardSeconds": PROFILE_CONFIG["quickForwardMinutes"] * 60}
+# Tool facts that answer these items only when the call looked at the alert's own accounts, and for onward
+# flow only when it traced forward: a backward trace or another account's cycle answers a different question.
+SCOPED_ITEMS = {"onward_flow": "forward", "circularity": None}
 STATUSES = ("unconfirmed", "suspicious", "benign", "not_applicable")
 CONCLUSIONS = ("suspicious", "no_suspicion", "undetermined")
 PROMPT = (
@@ -66,13 +73,17 @@ PROMPT = (
     "판단 기준:\n"
     "- alert.* 사실은 알림이 울린 이유(룰 결과)다. 그것만으로 suspicious를 정하지 않는다. suspicious에는 profile.* 또는 inv.* 사실을 함께 인용한다.\n"
     "- suspicious에는 그 항목에 맞는 종류의 사실(suspicionEvidence)을 하나 이상 인용해야 한다. hints(모양 힌트)나 상대 계좌 수가 많다는 것만으로는 "
-    "경유 계좌라고 보지 않는다. 경유 계좌는 받은 돈을 빠르게 넘긴 흐름 사실(passThroughRatio, forwardedShare, continuedShare 등)로 판단한다.\n"
+    "경유 계좌라고 보지 않는다. 경유 계좌는 받은 돈을 빠르게 넘긴 흐름 사실(passThroughRatio, forwardedShare, continuedShare 등)로 판단한다. "
+    "onward_flow의 도구 사실은 알림의 송금·수취 계좌에서 forward로 추적한 결과만, "
+    "circularity의 도구 사실은 그 두 계좌를 지나는 순환만 인정된다. fastestForwardSeconds는 "
+    f"{PROFILE_CONFIG['quickForwardMinutes']}분 이내일 때만 빠른 전달이다.\n"
     "- onward_flow: 들어온 돈의 대부분(대략 80% 이상)이 수 시간~하루 안에 다른 계좌로 나가면 suspicious, "
     "후속 이체가 없거나 일부만 나가면 benign. 빠른 출금 한 건만으로 정하지 않는다.\n"
     "- source_pattern: 서로 다른 여러 계좌(대략 5개 이상)에서 짧은 기간에 모이거나 받은 돈을 여러 계좌로 쪼개 보내면 suspicious. "
     "소수(2~3개) 상대와의 반복 거래(topInCounterpartyShare가 높음)는 정기 거래일 수 있어 그것만으로 suspicious가 아니다.\n"
     "- circularity: 짧은 기간 안에 원래 계좌로 돌아오는 경로가 있으면 suspicious, 조회 범위에서 없으면 benign. "
-    "룰이 CYCLE을 탐지했거나 cycleCount가 1 이상이면 benign이나 not_applicable로 답하지 않고, 도구로 재현되지 않으면 unconfirmed로 둔다.\n"
+    "룰이 CYCLE을 탐지했거나 cycleCount가 1 이상이면 benign이나 not_applicable로 답하지 않고, 도구로 재현되지 않으면 unconfirmed로 둔다. "
+    "순환 탐색이 상한에 걸렸으면(cycleSearchTruncated) 0건이어도 benign이나 not_applicable로 답하지 않는다.\n"
     "- suspicious에 인용한 사실은 값으로도 그 의심을 보여야 한다. 0건(예: cycleCount 0)이나 상대 1개는 의심의 근거가 아니다.\n"
     "- counterparty_role: 알림 계좌가 아닌 주요 상대 계좌의 흐름으로 판단한다. 상대 계좌의 프로필이나 추적에서 통과(passThrough), "
     "빠른 전달, 높은 continuedShare가 보이면 suspicious, 그런 흐름이 없으면 benign. 상대 계좌의 업종은 데이터에 없으므로 업종을 추정해 판단하지 않는다.\n"
@@ -130,27 +141,52 @@ def response_schema(fact_ids, accounts, final):
                 "rationale": {"type": "string"}}}
 
 
-def shows_suspicion(item, row):
-    """Does this fact, by kind and by value, show the suspicion? The rule result alone never does."""
-    if row["source"] == "alert_context" or not any(kind in row["factId"] for kind in SUSPICION_EVIDENCE[item]):
+def fact_scope(tool_calls, focus):
+    """callId -> (did the call look at one of the alert's own accounts, its direction)."""
+    return {call["callId"]: (call["arguments"].get("accountKey") in focus, call["arguments"].get("direction"))
+            for call in tool_calls}
+
+
+def in_scope(item, fact_id, scope):
+    """Without a scope every fact counts (callers that do not know the tool calls)."""
+    if scope is None or item not in SCOPED_ITEMS or not fact_id.startswith("inv."):
+        return True
+    own, direction = scope.get(fact_id.split(".")[1], (False, None))
+    # Only traces have a direction; a profile of the alert's own account is not "backward".
+    return own and direction in (None, SCOPED_ITEMS[item] or direction)
+
+
+def shows_suspicion(item, row, scope=None):
+    """Does this fact, by kind, by value and by what it looked at, show the suspicion?
+    The rule result alone never does."""
+    if (row["source"] == "alert_context" or not any(kind in row["factId"] for kind in SUSPICION_EVIDENCE[item])
+            or not in_scope(item, row["factId"], scope)):
         return False
+    high = next((high for kind, high in SUSPICION_MAXIMUM.items() if kind in row["factId"]), None)
+    if high is not None:
+        return Decimal(str(row["value"])) <= high
     low = next((low for kind, low in SUSPICION_MINIMUM.items() if kind in row["factId"]), None)
     return low is None or Decimal(str(row["value"])) >= Decimal(low)
 
 
-def contradiction(item, status, fact_ids, facts):
+def contradiction(item, status, fact_ids, facts, scope=None):
     """Public code when the cited or known values say the opposite of the status, else None."""
-    if status == "suspicious" and not any(shows_suspicion(item, facts[fact]) for fact in fact_ids):
+    if status == "suspicious" and not any(shows_suspicion(item, facts[fact], scope) for fact in fact_ids):
         return "suspicion_contradicted_by_value"
-    if item == "circularity" and status in {"benign", "not_applicable"} and any(
-            fact.endswith(".cycleCount") and row["value"] > 0 or fact.endswith(".ruleId") and row["value"] == "CYCLE"
-            for fact, row in facts.items()):
+    if item != "circularity" or status not in {"benign", "not_applicable"}:
+        return None
+    own = {fact: row for fact, row in facts.items() if in_scope(item, fact, scope)}
+    if any(fact.endswith(".cycleCount") and row["value"] > 0 or fact.endswith(".ruleId") and row["value"] == "CYCLE"
+           for fact, row in own.items()):
         return "known_cycle_denied"
+    if any(fact.endswith(".cycleSearchTruncated") and row["value"] is True for fact, row in own.items()):
+        return "cycle_search_incomplete"
     return None
 
 
-def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None):
-    """facts: {factId: row}; without it the cited values are not checked."""
+def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None, scope=None):
+    """facts: {factId: row}; without it the cited values are not checked.
+    scope: fact_scope() of the tool calls so far; without it tool facts are not checked for what they looked at."""
     fact_ids, accounts, alert_fact_ids = set(fact_ids), set(accounts), set(alert_fact_ids)
 
     def validate(output):
@@ -169,7 +205,7 @@ def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None):
                     kind in fact for fact in row["factIds"] if fact not in alert_fact_ids
                     for kind in SUSPICION_EVIDENCE[row["itemId"]]):
                 raise LLMOutputError("suspicion_without_matching_evidence")
-            conflict = contradiction(row["itemId"], row["status"], row["factIds"], facts) if facts else None
+            conflict = contradiction(row["itemId"], row["status"], row["factIds"], facts, scope) if facts else None
             if conflict:
                 raise LLMOutputError(conflict)
         suspicious = any(row["status"] == "suspicious" for row in rows)
@@ -242,7 +278,8 @@ def make_investigator(client=None):
                              schema=response_schema(fact_ids, account_keys, final), max_calls=usable,
                              deadline=budget["deadlineAt"],
                              validate=make_validator(fact_ids, account_keys, final, alert_fact_ids,
-                                                     {row["factId"]: row for row in facts}))
+                                                     {row["factId"]: row for row in facts},
+                                                     fact_scope(investigation["toolCalls"], focus_accounts(state))))
         budget = charge_llm(budget, result)
         if result["status"] != "ok":
             return {**llm_hold(NODE, result), "budget": budget, "investigation": investigation}
@@ -282,7 +319,8 @@ def make_graph_tools(source=None):
         investigation, budget = state["investigation"], state["budget"]
         action = investigation["pendingAction"]
         call_id = f"T{len(investigation['toolCalls']) + 1}"
-        record = {"callId": call_id, "tool": action["tool"], "arguments": tool_arguments(action)}
+        record = {"callId": call_id, "tool": action["tool"], "arguments": tool_arguments(action),
+                  "toolsVersion": TOOLS_VERSION}
         if any(same_call(record, earlier) for earlier in investigation["toolCalls"]):
             result = {"facts": [], "addedEdges": [], "hopsExplored": budget["hopsExplored"],
                       "refused": "repeated_call", "summary": "same tool and arguments as an earlier call"}
