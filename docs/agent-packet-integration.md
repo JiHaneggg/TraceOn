@@ -137,3 +137,35 @@ data/agent-packets/<packetSha256>.json      (compose: /app/agent-packets:ro)
 에이전트 확인 요청: 근거 부족·모델 실패로 보류된 묶음도 `allowedDecisions`에 승인을 넣는다. 백엔드는 Spring 초안 없이는 승인을 받지 않으므로 안전하지만, 의도인지(사람이 Spring 초안을 보고 최종 승인 가능) 확인이 필요하다.
 
 참고: PowerShell에서 `curl.exe ... > NUL`은 실패한다. 미리 호출은 `curl.exe -s -o NUL http://127.0.0.1:18087/api/health`로 한다.
+
+## 12. 수정: 묶음이 승인을 허용하지 않으면 Spring 초안이 있어도 승인 불가 (2026-12-09)
+
+에이전트 요청으로 확인한 빈틈: 10절 이후에도 Spring 초안이 있으면 `allowedDecisions`를 보지 않았다. 그래서 Judge가 보류·실패해 승인을 허용하지 않은 묶음에도 초안 + 승인이 저장됐다(11절 v2 검증의 `0d8b0066`, `98a2a132` 저장본이 실제 사례).
+
+| 저장 요청 (묶음 포함) | 10절 | 12절 |
+|---|---|---|
+| 초안 + 승인, 묶음이 승인 허용 | 허용 | 허용 (`spring_verified_draft`) |
+| 초안 + 승인, 묶음이 승인 불허 | 허용 | **409 `decision_not_allowed`** |
+| 초안 없이 승인 | 409 `approval_requires_verified_draft` | 동일 |
+| 초안 유무 무관, 수정 요청·반려 | 초안 없을 때만 허용 목록 검사 | **항상 허용 목록 검사** |
+
+승인 = Spring이 검증한 초안 있음 **그리고** 묶음 `allowedDecisions`에 `approved` 있음. 묶음 없이 Spring 초안만으로 저장하는 경로는 바뀌지 않았다.
+
+**이전 저장본 호환**: 저장본을 다시 열 때(`verifyArchived`)는 저장 당시 규칙(초안이 있으면 허용 목록 검사 생략)으로 연결 결과를 재계산한다. 새 규칙은 저장 시점에만 적용하고, 저장본은 해시로 보호된다. 그래서 12절 이전에 저장된 초안 + 승인 기록도 무결성 실패 없이 열린다(테스트 `approvalSavedUnderTheEarlierRuleStillOpens`).
+
+### 샘플 v4 검증 (PR #8 `2812b61`, 실제 모델)
+
+반복 입금 자리는 `0fdf137b`(체크리스트 6항목, `checklist_mixed`)로 고정하고 순환 송금 자리를 바꿔 5회 실행했다. 5회 모두 verify와 백엔드 재시작 후 restore(각 4건)가 통과했다.
+
+| 순환 송금 묶음 | 결과 | 조사 Judge | 허용 결정 | 초안 + 승인 | corpus / report |
+|---|---|---|---|---|---|
+| `e8c0d8be` (기본) | 완료 (`judge_supported`) | passed 100 | 승인·수정 요청·반려 | 저장됨 | true / true |
+| `09733c83` | 근거 부족 보류 | held 50 | 수정 요청·반려 | `decision_not_allowed` | true / true |
+| `80fc8e93` | 근거 부족 보류 (체크리스트 경로) | held 50 | 수정 요청·반려 | `decision_not_allowed` | true / true |
+| `1b3688ae` | `checklist_incomplete` | 미실행 | 수정 요청·반려 | `decision_not_allowed` | false / — |
+| `95c12ee0` | `model_failure` (`forced_judge_failure`) | 미실행 | 수정 요청·반려 | `decision_not_allowed` | true / true |
+| 반복 입금 `0fdf137b` | `checklist_mixed` | 없음 | 수정 요청·반려 | `decision_not_allowed` | false / — |
+
+모든 경우 초안 없는 승인은 `approval_requires_verified_draft`로 거부됐다. 검증 스크립트는 묶음이 승인을 허용하지 않으면 초안 + 승인의 409를 확인하고(`refusedWithDraft`), 초안 저장은 수정 요청으로 한다.
+
+`data/agent-packets` 기본 상태: `e8c0d8be`(순환) + `0fdf137b`(반복 입금). v2 묶음은 `artifacts/packet-link/model-packets/`로 옮겼다.

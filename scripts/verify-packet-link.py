@@ -83,8 +83,18 @@ def verify_case(api, name, case):
                                               "humanReview": {"decision": "approved", "note": "초안 없이 승인 시도"}}, status=409)
     require(refused["error"] == "approval_requires_verified_draft", f"{name}: {refused}")
 
+    # With a Spring draft, approval still needs the packet's consent: a held or failed Judge allows no approval.
+    if "approved" in allowed:
+        draft_decision, refused_with_draft = "approved", None
+    else:
+        draft_decision = "revision_requested" if "revision_requested" in allowed else no_draft_decision
+        blocked = api.call("history/save", body={"snapshotId": sid, "reviewId": rid, "packetSha256": packet["packetSha256"],
+                                                  "humanReview": {"decision": "approved", "note": "묶음이 허용하지 않은 승인 시도"}}, status=409)
+        require(blocked["error"] == "decision_not_allowed", f"{name}: {blocked}")
+        refused_with_draft = blocked["error"]
+
     saved = {}
-    for label, review_id, decision in (("withDraft", rid, "approved"), ("withoutDraft", None, no_draft_decision)):
+    for label, review_id, decision in (("withDraft", rid, draft_decision), ("withoutDraft", None, no_draft_decision)):
         body = {"snapshotId": sid, "reviewId": review_id, "packetSha256": packet["packetSha256"],
                 "humanReview": {"decision": decision, "note": f"묶음 연결 검증 ({label})"}}
         result = api.call("history/save", body=body)
@@ -102,7 +112,7 @@ def verify_case(api, name, case):
             "investigationJudge": packet["investigationJudge"], "allowedDecisions": allowed,
             "packetCorpusSha256": packet["identity"].get("corpusSha256"), "corpusChecked": with_draft["link"].get("corpusChecked"),
             "reportMatches": with_draft["link"].get("reportMatches"),
-            "refusedWithoutDraft": refused["error"], "saved": saved}
+            "refusedWithoutDraft": refused["error"], "refusedWithDraft": refused_with_draft, "saved": saved}
 
 
 def restore(api, previous):
