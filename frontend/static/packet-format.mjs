@@ -4,7 +4,7 @@
 
 export const SECTION_HEADINGS = [
   ['trigger', '알림 사유'], ['path', '조사 경로'], ['facts', '확인한 사실'], ['interpretation', '해석'],
-  ['hypothesis', '유형 가설'], ['review', '사람이 확인할 것'], ['notice', '안내'],
+  ['hypothesis', '유형 가설 (참고용, 확정 아님)'], ['review', '사람이 확인할 것'], ['notice', '안내'],
 ];
 export const INVESTIGATION_JUDGE_LABELS = {
   passed: '조사 근거 확인 통과', held: '근거 부족으로 보류', rejected: '원본과 모순되어 반려',
@@ -60,8 +60,7 @@ export function packetUsable(view) {
 }
 
 export function allowedForSave(view, hasReview) {
-  if (!view) return hasReview ? [...DECISIONS] : [];
-  if (!packetUsable(view)) return [];
+  if (!packetUsable(view)) return hasReview ? [...DECISIONS] : [];
   return view.allowedDecisions.filter(decision => hasReview || decision !== 'approved');
 }
 
@@ -97,11 +96,16 @@ export function outcomeText(view) {
   return parts.join(' · ');
 }
 
+// 조사 Judge를 돌렸지만 모델 오류로 판정이 나오지 않은 경우. '미실행'과 다르다.
+export function judgeFailed(view) {
+  return !view.investigationJudge && view.hold?.category === 'model_failure' && view.hold?.node === 'report_judge';
+}
+
 // 조사 Judge는 보고서 Judge와 별개다. 판정하지 않은 건은 null.
 export function investigationJudgeText(view) {
   const judge = view.investigationJudge;
-  if (!judge && view.hold?.node === 'report_judge' && view.hold?.category === 'model_failure') {
-    return {title: '조사 Judge 실패', score: null, note: view.hold.label || '모델 판정을 완료하지 못했습니다.'};
+  if (judgeFailed(view)) {
+    return {title: '조사 Judge 실패', score: null, failed: true, note: 'Judge를 실행했지만 모델 오류로 판정이 나오지 않았습니다. 근거가 부족하다는 뜻이 아니므로 사람이 직접 확인해야 합니다.'};
   }
   if (!judge) return {title: '조사 Judge 미실행', score: null, note: view.judgeRan ? '이 묶음에는 조사 항목 판정이 없습니다.' : '이 조사에서는 Judge를 실행하지 않았습니다.'};
   return {
