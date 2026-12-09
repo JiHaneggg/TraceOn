@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {ApiError,apiFetch} from '../static/api.mjs';
+import {ApiError,apiFetch,readDuringStartup} from '../static/api.mjs';
 import {classifyError,judgeStage,pipelineStages,reviewBadge} from '../static/status.mjs';
 import {frontendServer} from '../server.mjs';
 
@@ -98,6 +98,18 @@ test('apiFetch: success, JSON error, non-JSON, unreachable, timeout, caller abor
 });
 
 test('server --simulate rejects unknown modes',async()=>{await assert.rejects(frontendServer({api:'http://127.0.0.1:9',simulate:'nope'}),/simulate/);});
+
+test('startup retries a transient 503 and keeps permanent errors visible',async()=>{
+  let attempts=0;
+  await withServer((req,res)=>{
+    const status=req.url==='/missing'?404:(++attempts===1?503:200);
+    res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify({status}));
+  },async base=>{
+    assert.deepEqual(await readDuringStartup(base+'/cases'),{status:200});
+    assert.equal(attempts,2);
+    await assert.rejects(readDuringStartup(base+'/missing'),error=>error.status===404);
+  });
+});
 
 test('pipeline detail lines appear only with real counts',()=>{
   const none=pipelineStages({graph:true,result:okResult()});

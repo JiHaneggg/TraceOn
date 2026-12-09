@@ -22,6 +22,7 @@
           <legend>사람 검토 결과</legend>
           <label>결정<select id="human-review-decision"><option value="">결정 없이 저장</option><option value="approved">초안 승인</option><option value="revision_requested">수정 요청</option><option value="rejected">초안 반려</option></select></label>
           <label>검토 사유<textarea id="human-review-note" maxlength="500" rows="2"></textarea></label>
+          <label>거래 판단<select id="human-review-disposition"><option value="">선택 안 함</option><option value="suspicious">의심 징후 있음</option><option value="not_suspicious">의심 징후 확인되지 않음</option><option value="undetermined">판단 보류</option></select></label>
           <p id="human-review-hint" class="human-review-hint" hidden></p>
         </fieldset>
         <p id="history-message" class="history-message" role="status">초안을 준비한 뒤 저장하면 인용 원문도 함께 보관합니다.</p><div id="history-list" class="history-list"></div><button id="history-more" class="text-button" hidden>이력 더 보기</button>

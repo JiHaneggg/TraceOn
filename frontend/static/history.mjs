@@ -1,4 +1,4 @@
-import {savedTime,historySaveState,humanReviewLabel} from './history-format.mjs';
+import {savedTime,historySaveState,humanReviewLabel,DISPOSITION_LABELS} from './history-format.mjs';
 import {decisionOptions} from './packet-format.mjs';
 import {apiFetch} from './api.mjs';
 import {classifyError} from './status.mjs';
@@ -14,22 +14,22 @@ export class HistoryPanel{
     this.sync();}
   sync(){
     const current=this.current(),status=historySaveState(current),packet=current.packet||{},hasReview=Boolean(current.reviewId);
-    // 검토 초안이 있으면 초안 기준, 초안이 없으면 연결된 조사 묶음 기준으로 사람 결정을 받는다.
-    const key=current.canRecord&&!current.payload?.history?(current.reviewId||packet.sha||null):null;
-    const decision=$('human-review-decision'),note=$('human-review-note');
-    if(key!==this.decisionKey){this.decisionKey=key;decision.value='';note.value='';}
+    const key=current.canRecord&&!current.payload?.history&&(current.reviewId||packet.sha)?[current.reviewId,packet.sha].join(':'):null;
+    const decision=$('human-review-decision'),note=$('human-review-note'),disposition=$('human-review-disposition');
+    if(key!==this.decisionKey){this.decisionKey=key;decision.value='';note.value='';disposition.value='';}
     this.fillDecisions(key?decisionOptions(packet.view,hasReview):[],hasReview);
     $('human-review-form').hidden=!key;
     const hint=$('human-review-hint');hint.hidden=!(key&&!hasReview);
-    hint.textContent=hint.hidden?'':'초안이 없는 조사 건입니다. 조사 결과를 정상으로 판단한 경우도 ‘반려’로 저장하고 검토 사유에 적어 주세요.';
+    hint.textContent=hint.hidden?'':'초안이 없는 조사 건은 수정 요청이나 반려를 선택할 수 있습니다. 검토한 거래의 판단은 거래 판단 항목에 기록합니다.';
     decision.disabled=this.saving||current.busy;
     note.disabled=decision.disabled||!decision.value;
+    disposition.disabled=note.disabled;
     const include=Boolean(key&&decision.value);
     $('history-save').disabled=this.saving||!status.enabled||(include&&!note.value.trim());
     $('history-save').textContent=this.saving?'원본·근거 저장 중…':include?(hasReview?'사람 검토 결과와 초안 저장':'사람 검토 결과와 조사 묶음 저장'):status.label;
     const archived=current.payload?.history?.humanReview,display=$('human-review-archived');
     display.hidden=!archived;
-    display.textContent=archived?`사람 검토 · ${humanReviewLabel(archived.decision,current.payload.history.hasReview)}\n${archived.note}`:'';
+    display.textContent=archived?[`사람 검토 · ${humanReviewLabel(archived.decision,current.payload.history.hasReview)}`,DISPOSITION_LABELS[archived.disposition],archived.note].filter(Boolean).join('\n'):'';
   }
   // 선택 가능한 결정만 보여 준다(초안 없는 조사 건은 승인 제외).
   fillDecisions(options,hasReview){
@@ -44,8 +44,11 @@ export class HistoryPanel{
     const current=this.current();if($('history-save').disabled)return;
     const body={snapshotId:current.payload.reviewSnapshotId,reviewId:current.reviewId||null};
     if(current.packet?.sha)body.packetSha256=current.packet.sha;
-    if(this.decisionKey&&$('human-review-decision').value)
+    if(this.decisionKey&&$('human-review-decision').value){
       body.humanReview={decision:$('human-review-decision').value,note:$('human-review-note').value.trim()};
+      const disposition=$('human-review-disposition').value;
+      if(disposition)body.humanReview.disposition=disposition;
+    }
     this.saving=true;this.sync();this.message(current.reviewId?'거래·초안을 재검사하고 인용 원문을 함께 보관합니다.':current.packet?.sha?'현재 그래프·룰 결과와 조사 묶음을 저장합니다. RAG 초안은 포함되지 않습니다.':'현재 그래프와 룰 결과를 저장합니다. RAG 초안은 포함되지 않습니다.');
     try{const result=await request('/api/history/save',body);
       await this.reload();this.message(`${result.created?'저장했습니다.':'같은 분석이 이미 저장되어 있습니다.'} ${result.history.hasReview?'초안·인용 원문 포함':result.history.agentPacketSha256?'그래프·룰 결과 저장':'그래프·룰 결과만 저장'}${result.history.agentPacketSha256?' · 조사 묶음 포함':''} · ${savedTime(result.history.savedAt)}`);

@@ -109,8 +109,7 @@ public class AgentPackets {
 
     /**
      * Links a packet to the saved snapshot and, if present, the Spring draft.
-     * With a Spring draft, approval follows Spring's own verification. Without one, approval is refused
-     * and the other decisions must be in the packet's allowedDecisions (decision B in the design doc).
+     * Preserves the archived link contract. New saves also enforce the packet's decision list.
      */
     static Map<String,Object> link(Packet packet,Map<String,Object> graph,Map<String,Object> ruleResult,
             Map<String,Object> review,String decision) {
@@ -139,6 +138,21 @@ public class AgentPackets {
                 "decisionBasis",review!=null?"spring_verified_draft":"packet_allowed_decisions");
     }
 
+    static void requireAllowedDecision(Packet packet,String decision) {
+        if(decision!=null && !allowedForNewReview(packet).contains(decision))
+            throw new ApiException(409,"decision_not_allowed","이 조사 묶음에서 허용하지 않은 결정입니다.");
+    }
+
+    private static List<?> allowedForNewReview(Packet packet) {
+        var body=packet.body();
+        var allowed=(List<?>)body.get("allowedDecisions");
+        // Older packets could list approval even when the Judge held, refused, or failed.
+        boolean judgeBlocked=(body.get("judge") instanceof Map<?,?> judge
+                && !("passed".equals(judge.get("status")) || "passed".equals(judge.get("decisionStatus"))))
+                || (body.get("hold") instanceof Map<?,?> hold && "report_judge".equals(hold.get("node")));
+        return judgeBlocked?allowed.stream().filter(value->!"approved".equals(value)).toList():allowed;
+    }
+
     /** What the screen shows. The agent's draft verdict (parts.draft) is left out on purpose. */
     static Map<String,Object> view(Packet packet,Map<String,Object> link) {
         var body=packet.body();
@@ -149,7 +163,7 @@ public class AgentPackets {
                 "investigation",body.get("investigation"),"modelNotesVerified",false,
                 "investigationSection",body.get("investigationSection"),"sectionVerification",body.get("sectionVerification"),
                 "typology",body.get("typology"),"judgeRan",body.get("judge")!=null,"investigationJudge",investigationJudge,
-                "priority",body.get("priority"),"allowedDecisions",body.get("allowedDecisions"),"cost",body.get("cost"),
+                "priority",body.get("priority"),"allowedDecisions",allowedForNewReview(packet),"cost",body.get("cost"),
                 "link",link,"humanReviewRequired",true,"readyForSubmission",false);
     }
 

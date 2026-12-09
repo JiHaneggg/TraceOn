@@ -16,7 +16,7 @@ export class PacketPanel{
     this.render();
   }
   // 저장 요청에 쓸 정보. 연결 검사를 통과한 묶음만 sha를 돌려준다.
-  info(){return {view:this.view,sha:packetUsable(this.view)?this.view.packetSha256:null,usable:packetUsable(this.view),hasReview:this.hasReview};}
+  info(){return {view:this.view,sha:packetUsable(this.view)?this.view.packetSha256:null,usable:packetUsable(this.view),hasReview:this.hasReview,loading:this.loading,error:this.error};}
   clear(){this.epoch.reset();this.controller?.abort();this.key=null;this.view=null;this.candidates=0;this.error='';this.loading=false;this.archive=false;this.hasReview=false;this.hasSnapshot=false;this.render();}
   setArchived(view,hasReview){
     this.clear();this.archive=true;this.hasSnapshot=true;this.hasReview=hasReview;this.key='archive';

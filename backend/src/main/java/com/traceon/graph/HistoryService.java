@@ -33,6 +33,10 @@ public class HistoryService {
             throw new ApiException(400,"verified_draft_required","사람 검토 결과는 검증된 초안 또는 조사 묶음과 함께 저장해 주세요.");
         var packet=packetSha256==null?null:packets.load(packetSha256);
         var payload=graphs.current(snapshotId);payload.remove("reviewSnapshotId");
+        var selected=decision==null?null:str(decision,"decision");
+        if(packet==null && "approved".equals(selected)
+                && packets.find(child(payload,"graph"),child(payload,"ruleResult")).packet()!=null)
+            throw new ApiException(409,"packet_required_for_approval","현재 조회에 연결된 조사 묶음과 함께 승인해 주세요.");
         var capture=obj("payload",payload,"review",null,"citations",obj(),"componentSha256",components());
         if(decision!=null)capture.put("humanReview",reviewDecision(decision));
         if(reviewId!=null) {
@@ -52,7 +56,8 @@ public class HistoryService {
         }
         if(packet!=null) {
             var review=capture.get("review")==null?null:child(capture,"review");
-            var link=AgentPackets.link(packet,child(payload,"graph"),child(payload,"ruleResult"),review,decision==null?null:str(decision,"decision"));
+            var link=AgentPackets.link(packet,child(payload,"graph"),child(payload,"ruleResult"),review,selected);
+            AgentPackets.requireAllowedDecision(packet,selected);
             capture.put("agentPacket",AgentPackets.archived(packet,link));
         }
         validate(capture);
@@ -64,13 +69,21 @@ public class HistoryService {
         return obj("schemaVersion","1.0","history",metadata(saved),"created",saved.created());
     }
     static Map<String,Object> reviewDecision(Object raw) {
-        if(raw instanceof Map<?,?> values && values.keySet().equals(Set.of("decision","note"))
+        if(raw instanceof Map<?,?> values && Set.of("decision","note","disposition").containsAll(values.keySet())
                 && values.get("decision") instanceof String decision
                 && Set.of("approved","revision_requested","rejected").contains(decision)
                 && values.get("note") instanceof String note && !note.isBlank()
                 && note.strip().length()<=500
                 && note.codePoints().noneMatch(c->Character.isISOControl(c) && c!='\n' && c!='\r'))
-            return obj("decision",decision,"note",note.strip());
+        {
+            var result=obj("decision",decision,"note",note.strip());
+            if(!values.containsKey("disposition"))return result;
+            if(values.get("disposition") instanceof String disposition
+                    && Set.of("suspicious","not_suspicious","undetermined").contains(disposition)) {
+                result.put("disposition",disposition);
+                return result;
+            }
+        }
         throw new ApiException(400,"invalid_human_review","승인·수정 요청·반려를 선택하고 500자 이내의 검토 사유를 적어 주세요.");
     }
     private static void checkDeadline(long deadline){if(System.nanoTime()>=deadline)throw new ApiException(503,"history_capture_timeout","원문 수집 시간이 초과됐습니다. 저장본은 생성하지 않았습니다.");}

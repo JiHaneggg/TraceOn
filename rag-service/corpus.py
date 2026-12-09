@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_INDEX = ROOT / "data/rag/index.json"
 SOURCES = Path(__file__).with_name("corpus_sources.json")
 ALLOWED_HOSTS = {"kofiu.go.kr", "www.kofiu.go.kr", "law.go.kr", "www.law.go.kr",
-                 "www.fincen.gov", "fintrac-canafe.canada.ca"}
+                 "www.fincen.gov", "fintrac-canafe.canada.ca", "crf.public.lu"}
+CIRCULAR_SOURCE_ID = "crf-circular-transactions"
 
 
 def digest(value: bytes | str) -> str:

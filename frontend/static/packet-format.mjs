@@ -59,10 +59,10 @@ export function packetUsable(view) {
   return Boolean(view) && !view.link?.error && view.link?.snapshotMatched === true;
 }
 
-// 검토 초안(Spring)이 있으면 Spring 검증이 승인 기준이고(결정 B), 없으면 묶음의 allowedDecisions를 따른다.
 export function allowedForSave(view, hasReview) {
-  if (hasReview) return [...DECISIONS];
-  return packetUsable(view) ? [...view.allowedDecisions] : [];
+  if (!view) return hasReview ? [...DECISIONS] : [];
+  if (!packetUsable(view)) return [];
+  return view.allowedDecisions.filter(decision => hasReview || decision !== 'approved');
 }
 
 export function decisionLabel(decision, hasReview) {
@@ -79,11 +79,11 @@ export function packetNotices(view, {hasReview = false, candidates = 1} = {}) {
   const link = view.link || {};
   if (link.error) notices.push({tone: 'warn', text: `${LINK_ERROR_TEXT[link.error] || link.message || '조사 묶음을 현재 분석에 연결하지 못했습니다.'} 이 묶음은 화면에만 표시하고 저장에는 연결하지 않습니다.`});
   if (link.reportMatches === false) notices.push({tone: 'warn', text: '에이전트가 조사한 초안과 지금 보는 초안이 다릅니다. 같은 조사 결과인지 사람이 확인해야 합니다.'});
-  if (!link.error && !hasReview && !view.allowedDecisions.includes('approved')) {
+  if (!link.error && !hasReview) {
     notices.push({tone: 'info', text: '검증된 초안이 없는 조사 건이라 승인은 저장할 수 없고 수정 요청·반려만 저장합니다.'});
   }
   if (!link.error && hasReview && !view.allowedDecisions.includes('approved')) {
-    notices.push({tone: 'info', text: '조사 묶음 기준으로는 승인 대상이 아니지만, 검증된 현재 초안이 있어 초안 승인도 저장할 수 있습니다. 승인 기준은 현재 초안의 검증입니다.'});
+    notices.push({tone: 'info', text: '이 조사 묶음에서 승인이 허용되지 않아 수정 요청 또는 반려를 선택할 수 있습니다.'});
   }
   if (candidates > 1) notices.push({tone: 'info', text: `같은 조회에서 만든 묶음 ${candidates}개 중 가장 최근 것을 표시합니다.`});
   return notices;
@@ -100,6 +100,9 @@ export function outcomeText(view) {
 // 조사 Judge는 보고서 Judge와 별개다. 판정하지 않은 건은 null.
 export function investigationJudgeText(view) {
   const judge = view.investigationJudge;
+  if (!judge && view.hold?.node === 'report_judge' && view.hold?.category === 'model_failure') {
+    return {title: '조사 Judge 실패', score: null, note: view.hold.label || '모델 판정을 완료하지 못했습니다.'};
+  }
   if (!judge) return {title: '조사 Judge 미실행', score: null, note: view.judgeRan ? '이 묶음에는 조사 항목 판정이 없습니다.' : '이 조사에서는 Judge를 실행하지 않았습니다.'};
   return {
     title: `조사 Judge · ${INVESTIGATION_JUDGE_LABELS[judge.status]}`,

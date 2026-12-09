@@ -52,7 +52,7 @@ export function sourceSegments(text,highlight){
   return {before:characters.slice(0,highlight.start).join(''),highlight:characters.slice(highlight.start,highlight.end).join(''),after:characters.slice(highlight.end).join('')};
 }
 export function safeSourceUrl(value){
-  try{const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password&&['kofiu.go.kr','www.kofiu.go.kr','law.go.kr','www.law.go.kr','www.fincen.gov','fintrac-canafe.canada.ca'].includes(url.hostname)?url.href:null;}catch{return null;}
+  try{const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password&&['kofiu.go.kr','www.kofiu.go.kr','law.go.kr','www.law.go.kr','www.fincen.gov','fintrac-canafe.canada.ca','crf.public.lu'].includes(url.hostname)?url.href:null;}catch{return null;}
 }
 export class RequestEpoch{
   constructor(){this.value=0;}

@@ -15,7 +15,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "rule-service"))
 from rules import RuleConfig, check_no_truth, score
-from corpus import canonical, digest
+from corpus import CIRCULAR_SOURCE_ID, canonical, digest
 from evidence_lookup import citation_path, fact_request
 from source_presentation import source_display, source_groups
 from evidence_fit import selected_references, assess
@@ -147,6 +147,18 @@ def build_context(index, graph, rule_result=None, query=None, *, repeat_review_b
         if kind in {"FAN_IN", "FAN_OUT"}:
             pattern_query = "집금 funnel account deposits" if kind == "FAN_IN" else "분산 multiple beneficiaries wire transfers"
             searches.append(index.search(pattern_query, top_k=2, jurisdiction="ALL", source_kind="foreign_typology"))
+    # Bind the supplemental searches to the corpus revision so older drafts can be rebuilt.
+    if any(row["documentId"] == CIRCULAR_SOURCE_ID for row in index.chunks):
+        if any(finding["ruleId"] == "CYCLE" for finding in findings):
+            searches.append(index.search("circular transactions originating account closed loop", top_k=1,
+                                         jurisdiction="LU", source_kind="foreign_typology"))
+        if repeat_deposit:
+            searches.extend([
+                index.search("cash deposits structured below reporting requirements", top_k=1,
+                             jurisdiction="CA", source_kind="foreign_typology"),
+                index.search("고액현금거래보고 CTR 현금 입금 지급 영수", top_k=1,
+                             jurisdiction="KR", source_kind="official_guidance"),
+            ])
     # Keep every original chunk ID/hash/locator. Supporting passages share the
     # representative's source section but do not occupy more primary hit slots.
     citations = {}

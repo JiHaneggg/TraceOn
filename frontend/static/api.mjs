@@ -42,3 +42,15 @@ export async function apiFetch(path, {signal, body, timeoutMs = 40000} = {}) {
     signal?.removeEventListener('abort', forward);
   }
 }
+
+export async function readDuringStartup(path, {signal} = {}) {
+  for (const delay of [0, 400, 1000, 2000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    signal?.throwIfAborted();
+    try {
+      return await apiFetch(path, {signal, timeoutMs: 8000});
+    } catch (error) {
+      if (error.status !== 503 || delay === 2000) throw error;
+    }
+  }
+}

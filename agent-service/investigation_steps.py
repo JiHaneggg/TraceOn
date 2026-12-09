@@ -6,7 +6,7 @@ the draft as `investigationSection` and the Judge as extra items, always through
 document IDs that the verifier recomputed.
 """
 from agent_judge import build_judge_input, decide as judge_decision, InvalidJudgeResponse, PROMPT, response_schema, SINGLE_VERSION
-from corpus import canonical, digest
+from corpus import CIRCULAR_SOURCE_ID, canonical, digest
 from evidence_lookup import EvidenceError
 from investigation_section import build_section, verify_section
 from investigation_state import charge_llm, hold, llm_hold, remaining_llm_calls
@@ -139,7 +139,8 @@ def typology_evidence(state):
 def typology_sources(context):
     """Passages typology may cite: typology references first, then primary and supporting provisions."""
     ranked = sorted(enumerate(context["citations"]),
-                    key=lambda pair: (SOURCE_ROLE_ORDER.get(pair[1].get("citationRole"), len(SOURCE_ROLE_ORDER)),
+                    key=lambda pair: (pair[1].get("documentId") != CIRCULAR_SOURCE_ID,
+                                      SOURCE_ROLE_ORDER.get(pair[1].get("citationRole"), len(SOURCE_ROLE_ORDER)),
                                       pair[0]))
     return {row["chunkId"]: {"chunkId": row["chunkId"], "section": row["section"], "quote": row["text"],
                              **({"role": row["citationRole"]} if row.get("citationRole") else {})}

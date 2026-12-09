@@ -91,12 +91,14 @@ class AgentPacketTests {
     @Test void decisionWithoutDraftFollowsAllowedDecisionsAndReopensWithoutThePacketFolder() throws Exception {
         String sha=write(packet("2026-12-01T00:00:00Z",NO_DRAFT));var history=history();
         assertEquals("approval_requires_verified_draft",assertThrows(ApiException.class,()->history.save("snapshot-1",null,decision("approved"),sha)).code);
-        var saved=history.save("snapshot-1",null,decision("rejected"),sha);
+        var resolved=decision("rejected");resolved.put("disposition","not_suspicious");
+        var saved=history.save("snapshot-1",null,resolved,sha);
         Files.delete(packetsDir.resolve(sha+".json"));
         var cold=new HistoryService(mock(GraphService.class),mock(ReviewService.class),store());var opened=cold.open(id(saved));
         assertNull(opened.get("review"));assertEquals(sha,child(opened,"agentPacket").get("packetSha256"));
         assertEquals(sha,child(opened,"history").get("agentPacketSha256"));
         assertEquals("rejected",child(child(opened,"history"),"humanReview").get("decision"));
+        assertEquals("not_suspicious",child(child(opened,"history"),"humanReview").get("disposition"));
         assertEquals("packet_allowed_decisions",child(child(opened,"agentPacket"),"link").get("decisionBasis"));
     }
     @Test void approvalWithoutSpringDraftIsRefusedEvenIfTheAgentVerifiedItsOwnDraft() throws Exception {
@@ -110,8 +112,28 @@ class AgentPacketTests {
     @Test void decisionWithoutDraftOrPacketIsStillRefused() {
         assertEquals("verified_draft_required",assertThrows(ApiException.class,()->history().save("snapshot-1",null,decision("rejected"),null)).code);
     }
-    @Test void springVerifiedDraftAllowsApprovalAndRecordsADifferentAgentDraft() throws Exception {
+    @Test void approvalWithSpringDraftAlsoRequiresPacketPermission() throws Exception {
         var body=packet("2026-12-01T00:00:00Z",NO_DRAFT);body.put("report",obj("reportId","RPT-agent-draft"));String sha=write(body);
+        String reviewId=str(reviews.prepare("snapshot-1",0),"reviewId");var history=history();
+        assertEquals("decision_not_allowed",assertThrows(ApiException.class,()->history.save("snapshot-1",reviewId,decision("approved"),sha)).code);
+        assertEquals("packet_required_for_approval",assertThrows(ApiException.class,()->history.save("snapshot-1",reviewId,decision("approved"))).code);
+        assertFalse(Files.exists(dir.resolve("archive.sqlite3")));
+        history.save("snapshot-1",reviewId,decision("revision_requested"),sha);
+    }
+
+    @Test void olderPacketCannotApproveAfterAnInvestigationJudgeFailure() throws Exception {
+        var body=packet("2026-12-01T00:00:00Z",List.of("approved","revision_requested","rejected"));
+        body.put("hold",obj("node","report_judge","category","model_failure"));
+        String sha=write(body);
+        String reviewId=str(reviews.prepare("snapshot-1",0),"reviewId");var history=history();
+        assertEquals("decision_not_allowed",assertThrows(ApiException.class,()->history.save("snapshot-1",reviewId,decision("approved"),sha)).code);
+        assertEquals(NO_DRAFT,child(history.packetFor("snapshot-1",reviewId),"packet").get("allowedDecisions"));
+    }
+
+    @Test void springVerifiedDraftAndPacketPermissionAllowApprovalAndRecordDifferentDrafts() throws Exception {
+        var body=packet("2026-12-01T00:00:00Z",List.of("approved","revision_requested","rejected"));
+        body.put("judge",obj("status","passed","parts",obj("draft",obj("status","passed"),"investigation",obj("status","passed"))));
+        body.put("report",obj("reportId","RPT-agent-draft"));String sha=write(body);
         String reviewId=str(reviews.prepare("snapshot-1",0),"reviewId");var history=history();
         var saved=history.save("snapshot-1",reviewId,decision("approved"),sha);var link=child(child(history.open(id(saved)),"agentPacket"),"link");
         assertEquals(false,link.get("reportMatches"));assertEquals(true,link.get("corpusChecked"));assertEquals("spring_verified_draft",link.get("decisionBasis"));

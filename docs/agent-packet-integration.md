@@ -1,5 +1,7 @@
 # 조사 검토 묶음(packet) ↔ Spring 연결 · 2026-12-01 (v2)
 
+12월 9일 이후의 승인 조건과 시연 결과는 [최신 통합 검증](team-integration-20261209.md)을 따른다. 아래는 기존 설계와 v2 샘플 검증 기록이다.
+
 상태: **방식 합의(에이전트 12/01), Spring 구현 완료(8장), 결정 B·C는 팀장 확인 대기(6장)**
 기준: Spring 사람 검토 저장(`codex/repeat-cash-review-demo`의 `humanReview`), 에이전트 검토 묶음(`feature/agent-evidence-handoff`, `review_packet.py`).
 

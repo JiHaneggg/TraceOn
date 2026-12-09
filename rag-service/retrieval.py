@@ -77,7 +77,7 @@ class Index:
             raise ValueError("query must contain 2..500 characters")
         if type(top_k) is not int or not 1 <= top_k <= 8:
             raise ValueError("topK must be an integer in 1..8")
-        if jurisdiction not in {"KR", "US", "CA", "ALL"} or source_kind not in {None, "official_guidance", "law", "foreign_typology", "bank_internal_policy"}:
+        if jurisdiction not in {"KR", "US", "CA", "LU", "ALL"} or source_kind not in {None, "official_guidance", "law", "foreign_typology", "bank_internal_policy"}:
             raise ValueError("Unsupported source filter")
         if legal_as_of is not None:
             if not isinstance(legal_as_of, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", legal_as_of):

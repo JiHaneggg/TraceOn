@@ -35,10 +35,14 @@ test('packet response must belong to the snapshot that was asked about',()=>{
   assert.throws(()=>assertPacketResponse({...ok,schemaVersion:'2.0'},'S'),/조사 묶음 형식/);
 });
 
-test('decisions: no approval without a verified draft, Spring draft decides when present',()=>{
+test('linked approval needs both a verified Spring draft and packet permission',()=>{
   const v=view();
   assert.deepEqual(allowedForSave(v,false),['revision_requested','rejected']);
-  assert.deepEqual(allowedForSave(v,true),['approved','revision_requested','rejected']);
+  assert.deepEqual(allowedForSave(v,true),['revision_requested','rejected']);
+  const canApprove=view({allowedDecisions:['approved','revision_requested','rejected']});
+  assert.deepEqual(allowedForSave(canApprove,false),['revision_requested','rejected']);
+  assert.deepEqual(allowedForSave(canApprove,true),['approved','revision_requested','rejected']);
+  assert.deepEqual(allowedForSave(null,true),['approved','revision_requested','rejected']);
   assert.deepEqual(allowedForSave(view({link:{snapshotMatched:true,error:'packet_corpus_mismatch'}}),false),[]);
   assert.deepEqual(decisionOptions(v,false).map(row=>row.value),['revision_requested','rejected']);
   assert.equal(decisionLabel('rejected',false),'반려(조사 결과 기준)');
@@ -53,14 +57,16 @@ test('notices warn about link errors and draft mismatch, and explain the missing
   assert.match(texts(view({link:{snapshotMatched:true,error:'packet_corpus_mismatch'}})),/다른 문서 버전.*저장에는 연결하지 않습니다/);
   assert.match(texts(view({link:{snapshotMatched:true,reportMatches:false}}),{hasReview:true}),/초안이 다릅니다/);
   assert.match(texts(view(),{hasReview:false}),/승인은 저장할 수 없고/);
-  assert.match(texts(view(),{hasReview:true}),/초안 승인도 저장할 수 있습니다/);
+  assert.match(texts(view(),{hasReview:true}),/승인이 허용되지 않아/);
   assert.match(texts(view(),{candidates:3}),/3개 중 가장 최근/);
-  assert.equal(packetNotices(view({allowedDecisions:['approved','revision_requested','rejected']}),{hasReview:false}).length,0);
+  assert.match(texts(view({allowedDecisions:['approved','revision_requested','rejected']}),{hasReview:false}),/승인은 저장할 수 없고/);
 });
 
 test('investigation judge is shown apart from the report judge and null means not run',()=>{
   assert.deepEqual(investigationJudgeText(view()),{title:'조사 Judge · 조사 근거 확인 통과',score:100,note:'보고서 Judge와 따로 판정한 결과이며 두 결과가 다를 수 있습니다.'});
   assert.equal(investigationJudgeText(view({investigationJudge:null,judgeRan:false})).title,'조사 Judge 미실행');
+  assert.equal(investigationJudgeText(view({investigationJudge:null,judgeRan:false,
+    hold:{node:'report_judge',category:'model_failure'}})).title,'조사 Judge 실패');
   assert.match(investigationJudgeText(view({investigationJudge:null,judgeRan:true})).note,/조사 항목 판정이 없습니다/);
   assert.equal(investigationJudgeText(view({investigationJudge:{status:'held',verificationScore:50}})).title,'조사 Judge · 근거 부족으로 보류');
   assert.equal(investigationJudgeText(view({investigationJudge:{status:'rejected',verificationScore:0}})).score,0);
@@ -94,6 +100,10 @@ function archive(extra={}){
 }
 test('archive with only an investigation packet and a decision opens',()=>{
   const result=archive();assert.equal(assertArchive(result),result);
+  result.history.humanReview.disposition='not_suspicious';
+  assert.equal(assertArchive(result),result);
+  result.history.humanReview.disposition='unknown';
+  assert.throws(()=>assertArchive(result),/사람 검토/);
 });
 test('archive refuses packet/decision mismatches',()=>{
   const cases=[r=>r.agentPacket=null,r=>r.history.agentPacketSha256=undefined,r=>r.history.agentPacketSha256='c'.repeat(64),
