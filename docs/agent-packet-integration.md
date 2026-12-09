@@ -105,3 +105,15 @@ data/agent-packets/<packetSha256>.json      (compose: /app/agent-packets:ro)
 재현: `python -B scripts/verify-packet-link.py verify --base-url http://127.0.0.1:18087 --output artifacts/packet-link/verify.json` → 백엔드 재시작 → `... restore --previous artifacts/packet-link/verify.json --output artifacts/packet-link/restore.json`
 
 **이번 검증의 한계**: 묶음을 모델 없이(offline) 만들어 조사가 `llm_not_configured`로 보류됐다. 그래서 묶음에 초안·문서 버전·조사 Judge가 없고, `corpusChecked`·`reportMatches`·`investigationJudge` 표시는 확인하지 못했다. 에이전트의 실제 모델(`--mode openai`) 묶음으로 같은 스크립트를 다시 실행하면 확인된다(스크립트는 묶음에 문서 버전이 있으면 `corpusChecked: true`를 요구한다).
+
+## 10. 수정: 승인은 Spring이 검증한 초안에서만 (2026-12-09)
+
+에이전트 지적으로 확인한 빈틈: 묶음 안의 에이전트 초안이 에이전트 검증을 통과하면 `allowedDecisions`에 `approved`가 들어가고, Spring 초안 없이(`reviewId:null`) 그 묶음으로 **Spring이 검증하지 않은 초안이 승인**될 수 있었다.
+
+| 저장 요청 | 이전 | 수정 후 |
+|---|---|---|
+| Spring 초안 + 묶음 + 승인 | 허용 | 허용 (`spring_verified_draft`) |
+| 초안 없이 묶음 + 승인 | 묶음이 허용하면 허용 | **항상 409 `approval_requires_verified_draft`** |
+| 초안 없이 묶음 + 수정 요청·반려 | `allowedDecisions` 안이면 허용 | 동일 (`packet_allowed_decisions`), 밖이면 409 `decision_not_allowed` |
+
+에이전트 초안을 승인하려면 같은 스냅샷에서 Spring 초안을 준비·검증하고 그 `reviewId`와 함께 저장한다. 두 초안이 다르면 `reportMatches=false`로 기록된다.

@@ -77,12 +77,11 @@ def verify_case(api, name, case):
     require(with_draft["link"].get("corpusChecked") is has_corpus, f"{name}: corpus check {with_draft['link']}")
 
     allowed = packet["allowedDecisions"]
-    no_draft_decision = "rejected" if "rejected" in allowed else allowed[0]
-    refused = None
-    if "approved" not in allowed:
-        refused = api.call("history/save", body={"snapshotId": sid, "reviewId": None, "packetSha256": packet["packetSha256"],
-                                                  "humanReview": {"decision": "approved", "note": "묶음 없이 승인 시도"}}, status=409)
-        require(refused["error"] == "decision_not_allowed", f"{name}: {refused}")
+    no_draft_decision = "rejected" if "rejected" in allowed else next(d for d in allowed if d != "approved")
+    # Approval without a Spring-verified draft is always refused, whatever the packet allows.
+    refused = api.call("history/save", body={"snapshotId": sid, "reviewId": None, "packetSha256": packet["packetSha256"],
+                                              "humanReview": {"decision": "approved", "note": "초안 없이 승인 시도"}}, status=409)
+    require(refused["error"] == "approval_requires_verified_draft", f"{name}: {refused}")
 
     saved = {}
     for label, review_id, decision in (("withDraft", rid, "approved"), ("withoutDraft", None, no_draft_decision)):
@@ -102,7 +101,7 @@ def verify_case(api, name, case):
             "investigationJudge": packet["investigationJudge"], "allowedDecisions": allowed,
             "packetCorpusSha256": packet["identity"].get("corpusSha256"), "corpusChecked": with_draft["link"].get("corpusChecked"),
             "reportMatches": with_draft["link"].get("reportMatches"),
-            "refusedWithoutDraft": refused["error"] if refused else None, "saved": saved}
+            "refusedWithoutDraft": refused["error"], "saved": saved}
 
 
 def restore(api, previous):
