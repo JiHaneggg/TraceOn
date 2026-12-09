@@ -46,9 +46,9 @@ python -m venv .venv
 
 | 범주 | 지표 | 근거 사실 ID 예시 |
 |---|---|---|
-| 유입·유출 | 입출금 건수, 상대 계좌 수, 통화별 합계, 입금 대비 출금 비율 | `profile.receiver.flow.inCounterparties` |
+| 유입·유출 | 입출금 건수, 상대 계좌 수, 통화별 합계, 입금 대비 출금 비율, 알림 계좌 밖 상대 수(`outsideCounterparties`, 0이면 두 알림 계좌끼리만 거래) | `profile.receiver.flow.inCounterparties` |
 | 시간 집중도 | 60분 안의 최대 거래 수, 활동 기간 | `profile.sender.timing.maxTxInBurstWindow` |
-| 입금 후 출금 | 가장 짧은 입금→출금 시간, 180분 안에 들어온 돈의 80~120%가 나간 통과 구간 | `profile.receiver.forwarding.passThroughRatio` |
+| 입금 후 출금 | 가장 짧은 입금→출금 시간, 180분 안에 들어온 돈의 80~120%가 나간 통과 구간과 그 구간이 있는지(`passThroughFound`, 없을 때도 인용 가능) | `profile.receiver.forwarding.passThroughRatio` |
 | 금액 패턴 | ±5% 안의 비슷한 금액 묶음, 보고 기준(1만 달러) 바로 아래 금액 | `profile.receiver.amounts.justBelowThresholdCount` |
 | 현금 거래 | 거래 방식이 현금(`Cash`, `Cash Deposit`)인 받은·보낸 건수와 통화별 합계, 한 상대와 한 방향의 최다 현금 거래 건수와 그 첫·마지막 간격 | `profile.receiver.cash.largestSameCounterpartyGroup` |
 | 유사도 | 과거 세탁 계좌 프로파일과의 코사인 유사도 | 근거 사실이 아니다. 게이트의 경로 결정에만 쓴다 |
@@ -199,8 +199,9 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | `expand_account` | 계좌 | 원본 색인에서 그 계좌의 과거 거래를 50건 더 읽음. 알림 시각 이전 7일만, 알림 계좌에서 4홉까지 |
 
 - 도구는 알림 시각 이전 거래만 쓴다. 경로는 20개, 사실당 거래 ID는 50개, 작업 그래프는 2,000건이 상한이다. 순환 탐색이 상한에 걸려 0건이면 `cycleSearchTruncated`를 함께 내고, 그때는 순환 항목을 정상·해당 없음으로 닫을 수 없다(`cycle_search_incomplete`).
-- 도구 호출 기록에는 `toolsVersion`(현재 `graph-tools-v3`)이 붙는다. 재계산은 다른 버전의 기록을 `tool_version_mismatch`로 거부한다. v1(필드 없음)의 `find_cycles`는 그 계좌에서 출발해 돌아오는 순환만 셌고, v2의 `account_profile`에는 현금 사실이 없었으므로, 그때 저장한 실행은 지금 코드로 다시 검증되지 않는다.
+- 도구 호출 기록에는 `toolsVersion`(현재 `graph-tools-v4`)이 붙는다. 재계산은 다른 버전의 기록을 `tool_version_mismatch`로 거부한다. v1(필드 없음)의 `find_cycles`는 그 계좌에서 출발해 돌아오는 순환만 셌고, v2의 `account_profile`에는 현금 사실이, v3에는 통과 구간 여부와 알림 계좌와의 거래 수가 없었으므로, 그때 저장한 실행은 지금 코드로 다시 검증되지 않는다.
 - 합성 테스트에는 `NoExpansionSource`(서브그래프만), 실제 데이터에는 `IndexSource`(원본 색인)를 쓴다.
+- LLM에 주는 계좌 목록에서 알림 계좌의 직접 상대(distance 1)는 알림 계좌로 보낸 건수와 받은 건수(`sentToAlertAccounts`, `receivedFromAlertAccounts`)를 함께 받고, 알림 계좌와 거래가 많은 순으로 앞에 선다. 상대 계좌에 `account_profile`을 부르면 같은 값이 사실(`alertLink.*`)로 남는다. 주요 상대 계좌를 고르고, 그 계좌가 알림의 어느 쪽인지 알고 판단하게 하려는 것이다.
 
 **체크리스트 6항목** (`investigator.CHECKLIST`): `onward_flow`(경유·통과), `source_pattern`(집금·분산), `circularity`(순환), `counterparty_role`(주요 상대 계좌가 경유 계좌인지, 흐름 사실로 판단), `amount_pattern`(반복 금액·기준 이하 쪼개기), `repeat_cash`(알림 계좌의 현금 거래 반복, 특히 같은 상대의 반복 현금 입금. 현금 사실 `cash.*`로 판단). 상태는 `suspicious`, `benign`, `not_applicable`, `unconfirmed`다.
 
@@ -314,6 +315,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 - 고친 것: 섹션 항목 질문에 자기 근거 인용 규칙과 근거 부족 답을 적음, `find_cycles`를 계좌를 지나는 순환으로, typology 근거 문서를 앞 8개 대신 유형 참고 사례 우선 16개로, 정체 판정을 도구 실행 전으로.
 - 유형 가설의 근거 부족은 모델 형식 문제가 아니다. 색인의 순환 참고 사례가 자동차 무역·온라인 도박 업종 사례뿐이라 Judge가 이 거래에 적용할 근거가 없다고 봤다. 일반 순환 거래 유형 원문이 색인에 필요하다.
 - 반복 입금은 체크리스트에 지급 방식(현금)을 다루는 항목이 없어 보조 신호 자체를 판단하지 않았다. 그래서 6번째 항목 `repeat_cash`와 현금 거래 사실을 더했다(위 "체크리스트" 절). 더한 뒤 같은 입력으로 3회 실행하니 3회 모두 현금 항목이 의심(같은 송금인의 현금 입금 4건, 7일)이고 나머지 정상 항목은 그대로였다. 의심이 하나뿐이라 초안까지 가지 않고, 상대 계좌 항목이 미확인으로 남거나(2회) 의심·정상이 섞여(1회) 사람 검토로 끝났다. 순환 송금(점수 없이 조사) 1회에서는 알림 계좌에 현금 거래가 없어 현금 항목이 정상이었다. 두 사례 모두 남은 걸림돌은 상대 계좌 항목의 미확인이다.
+- 그래서 상대 계좌의 관계(알림 계좌로 보낸·받은 건수), 통과 구간 여부(`passThroughFound`), 알림 계좌 밖 상대 수를 더했다. 그 뒤 5회 실행: 순환 송금(점수 없이 조사) 3회 중 2회가 처음으로 유형 판별·초안·Judge까지 갔다(1회는 전 항목 통과, 1회는 유형 가설만 근거 부족). 상대 계좌 항목은 그 2회에서 1547:800910CC0의 빠른 전달(180초)로 의심, 나머지 1회는 여전히 미확인이었다. 반복 입금 2회는 알림 계좌 밖 상대가 0이라 상대 계좌 항목이 해당 없음으로 정리되고, 의심이 현금 하나라 `checklist_mixed`로 사람 검토가 됐다.
 - 묶음의 `run` 기록(같은 날 5회): 실행은 17~23초이고, Judge 호출 한 번이 12~16초로 대부분을 쓴다. Judge가 재시도까지 하면 30초가 넘어 알림당 60초 상한에 가까워진다.
 
 ### 검증 구간 실험 결과 (2026-11-26, 설계 5차·6회 실행, 52건, $0.196, 벤치마크 아님)

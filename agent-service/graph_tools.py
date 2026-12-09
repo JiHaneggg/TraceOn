@@ -19,8 +19,8 @@ NODE = "graph_tools"
 # Recorded on every tool call. Replay recomputes facts with this code, so a record from tools that
 # computed differently is refused as such rather than reported as tampered. v1 (no field):
 # find_cycles counted only cycles that started and ended at the account. v2: account_profile had no
-# cash facts.
-TOOLS_VERSION = "graph-tools-v3"
+# cash facts. v3: no pass-through flag, and nothing on how a counterparty trades with the alert accounts.
+TOOLS_VERSION = "graph-tools-v4"
 LEGACY_TOOLS_VERSION = "graph-tools-v1"
 TOOL_SPECS = {
     "trace_funds": {
@@ -32,8 +32,9 @@ TOOL_SPECS = {
                        "an account and comes back to it, with this account anywhere on the way.",
         "arguments": ("accountKey", "hops", "windowHours"), "hops": (2, 3, 4)},
     "account_profile": {
-        "description": "Profile any account: counterparties, bursts, deposit-to-withdrawal time, pass-through, "
-                       "repeated or just-below-threshold amounts, and its pattern hints.",
+        "description": "Profile any account: counterparties, bursts, deposit-to-withdrawal time, pass-through "
+                       "(found or not), repeated or just-below-threshold amounts, cash, its pattern hints, and for "
+                       "a counterparty how many transactions it sent to and received from the alert accounts.",
         "arguments": ("accountKey",)},
     "expand_account": {
         "description": "Load up to 50 more past transactions of one account from the transaction store "
@@ -96,15 +97,37 @@ def distances(edges, focus):
     return found
 
 
+def alert_links(edges, focus):
+    """Per account outside the alert: transactions it sent to, and received from, the alert accounts."""
+    alert, sent, received = set(focus), defaultdict(list), defaultdict(list)
+    for edge in edges:
+        source, target = edge["fromAccountKey"], edge["toAccountKey"]
+        if target in alert and source not in alert:
+            sent[source].append(edge["txId"])
+        elif source in alert and target not in alert:
+            received[target].append(edge["txId"])
+    return sent, received
+
+
 def candidate_accounts(edges, focus, limit=150):
-    """Accounts the LLM may name: sender, receiver, then nearest to the alert and busiest."""
+    """Accounts the LLM may name: sender, receiver, then nearest to the alert. Among the alert's direct
+    counterparties the ones that traded most with the alert accounts come first (its main counterparties),
+    each with how many transactions it sent to and received from them."""
     found = distances(edges, focus)
     counts = Counter(key for edge in edges for key in (edge["fromAccountKey"], edge["toAccountKey"]))
+    sent, received = alert_links(edges, focus)
     roles = {focus[0]: "sender", focus[-1]: "receiver"} if focus else {}
     rank = {key: position for position, key in enumerate(focus)}
-    ordered = sorted(found, key=lambda key: (found[key], rank.get(key, len(focus)), -counts[key], key))[:limit]
-    return [{"accountKey": key, "role": roles.get(key, "counterparty"), "distance": found[key],
-             "transactions": counts[key]} for key in ordered]
+    ordered = sorted(found, key=lambda key: (found[key], rank.get(key, len(focus)),
+                                             -len(sent[key]) - len(received[key]), -counts[key], key))[:limit]
+    rows = []
+    for key in ordered:
+        row = {"accountKey": key, "role": roles.get(key, "counterparty"), "distance": found[key],
+               "transactions": counts[key]}
+        if found[key] == 1:
+            row.update(sentToAlertAccounts=len(sent[key]), receivedFromAlertAccounts=len(received[key]))
+        rows.append(row)
+    return rows
 
 
 def tool_arguments(action):
@@ -127,7 +150,7 @@ def execute(action, call_id, edges, as_of, focus, budget, source):
     if tool == "find_cycles":
         return {**base, **_cycles(call_id, edges, account, arguments, end)}
     if tool == "account_profile":
-        return {**base, **_profile(call_id, edges, account)}
+        return {**base, **_profile(call_id, edges, account, focus)}
     return {**base, **_expand(call_id, edges, account, end, focus, budget, source)}
 
 
@@ -258,7 +281,7 @@ def _cycles(call_id, edges, account, arguments, end):
                                        f"{seconds}s" + (" (search capped)" if truncated else "")}
 
 
-def _profile(call_id, edges, account):
+def _profile(call_id, edges, account, focus):
     profile = profile_account(edges, account, call_id, ["investigated"])
     facts = []
     for row in profile_facts(profile):
@@ -266,6 +289,12 @@ def _profile(call_id, edges, account):
                       "source": NODE})
     kinds = [hint["kind"] for hint in pattern_hints([profile], [], PROFILE_CONFIG)]
     facts.append(_fact(call_id, "hints", ",".join(kinds) or "none", profile["allTxIds"]))
+    if account not in focus:
+        # Which side of the alert this counterparty is on; zero counts cite what was checked.
+        sent, received = alert_links(edges, focus)
+        facts += [_fact(call_id, "alertLink.sentToAlert", len(sent[account]), sent[account] or profile["allTxIds"]),
+                  _fact(call_id, "alertLink.receivedFromAlert", len(received[account]),
+                        received[account] or profile["allTxIds"])]
     flow = profile["flow"]
     return {"facts": facts, "summary": f"profile of {account}: {flow['inCount']} in from {flow['inCounterparties']} "
                                        f"accounts, {flow['outCount']} out to {flow['outCounterparties']}; hints: "

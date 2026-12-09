@@ -23,7 +23,7 @@ RATIO = Decimal("0.0001")
 
 # Untuned defaults. Hint cut-offs are to be calibrated on the validation split.
 PROFILE_CONFIG = {
-    "version": "profile-v2",
+    "version": "profile-v3",
     "burstWindowMinutes": 60,
     "quickForwardMinutes": 60,
     "forwardWindowMinutes": 180,
@@ -54,8 +54,11 @@ def make_basic_profile(similarity_source=None, config=PROFILE_CONFIG, risk_sourc
     def basic_profile(state):
         context = state["alertContext"]
         edges = state["alert"]["graph"]["edges"]
-        profiles = [profile_account(edges, key, alias, roles, config)
-                    for alias, key, roles in focus_accounts(context)]
+        focus = focus_accounts(context)
+        profiles = [profile_account(edges, key, alias, roles, config) for alias, key, roles in focus]
+        alert = {key for _, key, _ in focus}
+        for profile in profiles:
+            profile["flow"].update(_outside(edges, profile["accountKey"], alert))
         evidence = [row for profile in profiles for row in profile_facts(profile)]
         hint_rows = pattern_hints(profiles, context["findings"], config)
         routing = (similarity_source.score(profiles, context) if similarity_source is not None
@@ -170,10 +173,15 @@ def profile_facts(profile):
     if forwarding["fastestForwardSeconds"] is not None:
         rows.append((".forwarding.fastestForwardSeconds", forwarding["fastestForwardSeconds"],
                      forwarding["fastestForwardTxIds"]))
+    # Whether a pass-through window exists at all, so "none found" can be cited too.
+    rows.append((".forwarding.passThroughFound", forwarding["passThrough"] is not None,
+                 forwarding["passThrough"]["txIds"] if forwarding["passThrough"] else every))
     if forwarding["passThrough"]:
         window = forwarding["passThrough"]
         rows += [(".forwarding.passThroughRatio", window["ratio"], window["txIds"]),
                  (".forwarding.passThroughDelaySeconds", window["delaySeconds"], window["txIds"])]
+    if "outsideCounterparties" in flow:
+        rows.append((".flow.outsideCounterparties", flow["outsideCounterparties"], flow["outsideTxIds"] or every))
     return [{"factId": prefix + suffix, "value": value, "evidenceTxIds": list(ids), "source": NODE}
             for suffix, value, ids in rows if ids]
 
@@ -207,6 +215,16 @@ def pattern_hints(profiles, findings, config=PROFILE_CONFIG):
     found.sort(key=lambda row: (HINT_ORDER.index(row[0]), aliases.index(row[1])))
     return [{"hintId": f"H{number}", "kind": kind, "accountAlias": alias, "factIds": fact_ids}
             for number, (kind, alias, fact_ids) in enumerate(found, 1)]
+
+
+def _outside(edges, account, alert):
+    """Counterparties of an alert account that are not themselves alert accounts: zero means the alert's
+    accounts only trade with each other in the window, so there is no other counterparty to look at."""
+    rows = [edge for edge in edges if account in (edge["fromAccountKey"], edge["toAccountKey"])
+            and edge["fromAccountKey"] != edge["toAccountKey"]]
+    others = [edge for edge in rows if ({edge["fromAccountKey"], edge["toAccountKey"]} - {account}) - alert]
+    keys = {key for edge in others for key in (edge["fromAccountKey"], edge["toAccountKey"])} - {account}
+    return {"outsideCounterparties": len(keys), "outsideTxIds": [edge["txId"] for edge in others]}
 
 
 def _rows(edges, account):

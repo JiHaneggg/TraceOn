@@ -110,6 +110,23 @@ class BasicProfileTests(unittest.TestCase):
         self.assertEqual(account(without, "receiver")["cash"]["inCount"], 0)
         self.assertEqual(update["profile"]["hints"], without["profile"]["hints"])
 
+    def test_alert_accounts_that_only_trade_with_each_other_have_no_outside_counterparty(self):
+        _, alone = profiled(repeat_deposit_alert())
+        for alias in ("sender", "receiver"):
+            self.assertEqual(account(alone, alias)["flow"]["outsideCounterparties"], 0)
+        rows = {row["factId"]: row for row in alone["evidence"]}
+        self.assertEqual(rows["profile.receiver.flow.outsideCounterparties"]["value"], 0)
+        _, onward = profiled(repeat_deposit_alert(forwarded=True))
+        receiver = account(onward, "receiver")["flow"]
+        self.assertEqual((receiver["outsideCounterparties"], receiver["outsideTxIds"]), (1, ["TX-920000001"]))
+
+    def test_pass_through_found_is_always_a_fact(self):
+        _, mule = profiled(SCENARIOS["fan_in_mule"]())
+        _, merchant = profiled(SCENARIOS["normal_merchant"]())
+        values = lambda update: {row["factId"]: row["value"] for row in update["evidence"]}  # noqa: E731
+        self.assertIs(values(mule)["profile.receiver.forwarding.passThroughFound"], True)
+        self.assertIs(values(merchant)["profile.receiver.forwarding.passThroughFound"], False)
+
     def test_no_cash_means_zero_counts_that_cite_what_was_checked(self):
         _, update = profiled(SCENARIOS["cycle_layering"]())
         sender = account(update, "sender")

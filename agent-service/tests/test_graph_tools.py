@@ -119,6 +119,16 @@ class CycleAndProfileTests(unittest.TestCase):
         self.assertEqual(values["inv.T1.flow.inCounterparties"], 11)
         self.assertEqual(values["inv.T1.hints"], "FAN_IN_SHAPE")
         self.assertTrue(all(row["source"] == "graph_tools" for row in result["facts"]))
+        self.assertIs(values["inv.T1.forwarding.passThroughFound"], False)   # "none found" is citable too
+
+    def test_counterparty_profile_says_which_side_of_the_alert_it_is_on(self):
+        # The cycle's target runs D -> A; C paid D, B was paid by A.
+        values = facts(run("cycle_layering", action("account_profile", "900:CYCLE-C"))[0])
+        self.assertEqual((values["inv.T1.alertLink.sentToAlert"], values["inv.T1.alertLink.receivedFromAlert"]), (1, 0))
+        values = facts(run("cycle_layering", action("account_profile", "900:CYCLE-B"))[0])
+        self.assertEqual((values["inv.T1.alertLink.sentToAlert"], values["inv.T1.alertLink.receivedFromAlert"]), (0, 1))
+        own = facts(run("cycle_layering", action("account_profile", "900:CYCLE-A"))[0])
+        self.assertNotIn("inv.T1.alertLink.sentToAlert", own)
 
 
 class ExpansionTests(unittest.TestCase):
@@ -164,6 +174,17 @@ class CandidateAccountTests(unittest.TestCase):
         self.assertEqual([(row["accountKey"], row["role"]) for row in rows[:2]],
                          [("900:FANOUT-SRC", "sender"), ("900:FANOUT-R6", "receiver")])
         self.assertEqual(len(rows), 4)
+
+    def test_direct_counterparties_carry_their_alert_links_and_the_closest_trading_partners_lead(self):
+        graph = SCENARIOS["cycle_layering"]()["graph"]
+        rows = candidate_accounts(graph["edges"], ["900:CYCLE-D", "900:CYCLE-A"])
+        links = {row["accountKey"]: (row.get("sentToAlertAccounts"), row.get("receivedFromAlertAccounts")) for row in rows}
+        self.assertEqual((links["900:CYCLE-B"], links["900:CYCLE-C"]), ((0, 1), (1, 0)))
+        self.assertEqual(links["900:CYCLE-A"], (None, None))   # alert accounts are not counterparties
+        self.assertTrue(all(row["distance"] == 1 for row in rows if "sentToAlertAccounts" in row))
+        direct = [row for row in rows if row["distance"] == 1]
+        weights = [row["sentToAlertAccounts"] + row["receivedFromAlertAccounts"] for row in direct]
+        self.assertEqual(weights, sorted(weights, reverse=True))
 
 
 if __name__ == "__main__":
