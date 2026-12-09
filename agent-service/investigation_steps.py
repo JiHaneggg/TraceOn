@@ -10,7 +10,8 @@ from corpus import canonical, digest
 from evidence_lookup import EvidenceError
 from investigation_section import build_section, verify_section
 from investigation_state import charge_llm, hold, llm_hold, remaining_llm_calls
-from judge_evidence import check_section_items, extend_judge_input, part_verdicts, with_transactions
+from judge_evidence import (RETRY_HINTS as JUDGE_RETRY_HINTS, extend_judge_input, own_evidence_downgrades,
+                            part_verdicts, with_transactions)
 from llm_client import LLMOutputError
 from reports import ReportUnavailable
 from review_packet import build_packet
@@ -40,7 +41,17 @@ def evidence_rows(state):
     return [row for row in state["evidence"] if row["evidenceTxIds"]][:20]
 
 
-def model_node(client, state, name, instructions, payload, choices, sources=None, validate_choice=None, keep=0):
+# Fixed sentences for the one retry after a rejected typology answer.
+TYPOLOGY_RETRY_HINTS = {
+    "missing_typology_evidence": "uncertain이 아니면 factIds와 chunkIds를 각각 하나 이상 고른다. 고를 근거가 없으면 uncertain으로 답한다.",
+    "did_not_prioritize_closed_cycle": "priorityPattern이 있으면 그 유형이나 uncertain만 고를 수 있다.",
+    "typology_fact_id_does_not_support_choice": "룰 유형을 고르면 observedPatterns에서 그 유형을 가리키는 factId를 하나 이상 인용한다.",
+    "invalid_investigation_evidence": "factIds와 chunkIds에는 입력에 있는 ID만, 중복 없이 12개 이하로 쓴다.",
+}
+
+
+def model_node(client, state, name, instructions, payload, choices, sources=None, validate_choice=None, keep=0,
+               retry_hints=None):
     """keep: calls left untouched for a later node (a retry here must not spend the Judge's call)."""
     facts = {row["factId"] for row in payload["facts"]}
     fields = {
@@ -72,6 +83,7 @@ def model_node(client, state, name, instructions, payload, choices, sources=None
     result = client.call(
         name=name, instructions=instructions, payload=payload, schema=schema, validate=check,
         max_calls=max(1, remaining_llm_calls(state["budget"]) - keep), deadline=state["budget"]["deadlineAt"],
+        retry_hints=retry_hints,
     )
     return result, charge_llm(state["budget"], result)
 
@@ -133,7 +145,7 @@ def make_typology(client, tools, judge_after=False):
             {"facts": facts, "sources": list(sources.values()), "scope": state["alertContext"]["scope"],
              "observedPatterns": observations, "priorityPattern": preferred},
             PATTERNS, set(sources), lambda answer: check_typology_choice(answer, observations, preferred),
-            keep=1 if judge_after else 0,
+            keep=1 if judge_after else 0, retry_hints=TYPOLOGY_RETRY_HINTS,
         )
         if result["status"] != "ok":
             return {**llm_hold("typology", result), "budget": budget}
@@ -207,23 +219,27 @@ def make_report_judge(client, tools):
                 judge_decision(payload, answer)
             except InvalidJudgeResponse as error:
                 raise LLMOutputError(str(error)) from None
-            check_section_items(payload, answer)
 
         result = client.call(
             name="investigation_report_judge", instructions=PROMPT, payload=payload, schema=schema, validate=validate,
             max_calls=remaining_llm_calls(state["budget"]), deadline=state["budget"]["deadlineAt"],
+            retry_hints=JUDGE_RETRY_HINTS,
         )
         budget = charge_llm(state["budget"], result)
         if result["status"] != "ok":
             return {**llm_hold("report_judge", result), "budget": budget}
-        verdict = judge_decision(payload, result["output"])
-        judge = {**verdict, "items": with_transactions(verdict["items"], payload, section),
-                 "parts": part_verdicts(verdict["items"]), "strategyVersion": SINGLE_VERSION,
+        answer, downgraded = own_evidence_downgrades(payload, result["output"])
+        verdict = judge_decision(payload, answer)
+        items = [{**item, **downgraded.get(item["itemId"], {})} for item in verdict["items"]]
+        judge = {**verdict, "items": with_transactions(items, payload, section),
+                 "parts": part_verdicts(verdict["items"]), "downgradedItems": sorted(downgraded),
+                 "strategyVersion": SINGLE_VERSION,
                  "model": result["model"], "identity": identity, "inputSha256": digest(canonical(payload)),
                  "sectionSha256": section["sectionSha256"]}
         if verdict["status"] == "held":
+            details = {"downgradedItems": sorted(downgraded)} if downgraded else {}
             return {**hold("report_judge", "evidence_insufficient", verdict["reasonCode"],
-                           llm_calls=result["callsUsed"]), "budget": budget, "judge": judge}
+                           llm_calls=result["callsUsed"], **details), "budget": budget, "judge": judge}
         status = "completed" if verdict["status"] == "passed" else "rejected"
         return {"judge": judge, "budget": budget, "status": status, "reasonCodes": [verdict["reasonCode"]],
                 "trace": [{"node": "report_judge", "outcome": verdict["status"], "llmCalls": result["callsUsed"]}]}

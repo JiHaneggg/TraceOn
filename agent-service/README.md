@@ -152,7 +152,7 @@ LLM 노드(investigator, typology, report_judge)는 모두 `LLMClient.call()`로
 | 429 잔액 부족 | `quota` | 재시도 없이 보류 |
 | 400·404(모델 없음) 등 요청 오류, 입력 512KB 초과 | `request` | 재시도 없이 보류 |
 | 429 요청 한도, 408·409·5xx, 연결 끊김·응답 잘림·시간 초과 | `transient` | 최대 2회 재시도, 지수 백오프(1→2초, 상한 8초), `Retry-After` 반영 |
-| JSON 아님, 응답 미완료, 호출자 검증 실패(허용되지 않은 ID 등) | `output` | 1회 재시도 후 보류 (PPT 예외 처리) |
+| JSON 아님, 응답 미완료, 호출자 검증 실패(허용되지 않은 ID 등) | `output` | 1회 재시도 후 보류 (PPT 예외 처리). 재시도에는 같은 입력에 오류 코드와 호출자가 정한 고정 안내문 한 줄을 덧붙인다(`retry_hints`). 거부된 응답이나 공급자 문구는 넣지 않는다 |
 | 모델 거절 | `refusal` | 재시도 없이 보류 |
 | 남은 호출 수 0, 마감 시각 임박 | `budget`, `deadline` | 호출·대기하지 않고 보류 |
 
@@ -235,7 +235,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 절 작성 | `investigation_section.py` | 알림 사유, 조사 경로, 확인한 사실, 해석, 유형 가설, 사람이 확인할 것을 **고정 문장**으로 쓴다. 의심·정상·해당 없음 판단, 확인한 사실, 알림 사유, 유형 가설 줄에는 사실 ID가, 유형 가설과 인용문 줄에는 문서 청크 ID가 붙고, 절의 `evidence`에서 값과 거래 ID로 풀린다. 안내와 주의 문구, 미확인 항목, 인용된 사실이 없는 조사 경로에는 ID가 없을 수 있다. 모델이 쓴 문장은 넣지 않는다 |
 | 재계산 | `evidence_replay.py` | 알림 그래프와 도구 호출 기록으로 사실을 처음부터 다시 계산한다. `expand_account`로 읽은 거래는 기록에 남은 원본으로 계산하고, 계좌와 기간만 확인한다. 원본 저장소와는 대조하지 않는다. 인용된 사실이 그 거래를 쓰면 절의 `expandedTransactions`에 싣는다 |
 | 검증 | `verify_section` | 사실의 값·거래 ID, 알림 식별자, 체크리스트와 문장의 일치, 인용문과 문서 원문, 확정 표현, Markdown과 해시를 확인한다. 초안이 있는 실행에서 실패하면 `rejected` / `investigation_section_invalid` |
-| Judge | `judge_evidence.py` | rag-service의 입력·지시문·판정 규칙에 조사 항목을 더한다: **의심·정상** 체크리스트 항목(`investigation:*`)과 유형 가설(`typology:*`). "해당 없음"과 "미확인" 항목은 판정하지 않는다. 근거 부족이 아닌 판정은 그 항목 자신의 사실 ID를, 가설은 자신의 문서 청크도 인용해야 한다. 이 요구는 각 항목의 질문에도 적어 모델에게 알린다. 결과의 `parts`에 초안과 조사의 판정을 따로 남긴다 |
+| Judge | `judge_evidence.py` | rag-service의 입력·지시문·판정 규칙에 조사 항목을 더한다: **의심·정상** 체크리스트 항목(`investigation:*`)과 유형 가설(`typology:*`). "해당 없음"과 "미확인" 항목은 판정하지 않는다. 근거 부족이 아닌 판정은 그 항목 자신의 사실 ID를, 가설은 자신의 문서 청크도 인용해야 한다. 이 요구는 각 항목의 질문에도 적어 모델에게 알린다. 지키지 않은 항목은 응답 전체를 버리지 않고 **그 항목만 근거 부족**으로 센다(`own_evidence_downgrades`). 항목에 모델의 판정(`modelVerdict`)과 걸린 검사(`codeCheck`)를 남기고, `judge.downgradedItems`와 보류의 `downgradedItems`에 항목 ID를 적는다. 결과의 `parts`에 초안과 조사의 판정을 따로 남긴다 |
 | 검토 묶음 | `review_packet.py` | 알림, 종료 사유, 게이트, 체크리스트, 조사 절, 초안, 검증, Judge, 우선순위 재료, 비용과 전체 해시(`packetSha256`) |
 | 게이트 종료 기록 | `closure_record.py` | 게이트가 닫은 알림의 스냅샷 해시, 룰 결과, 게이트 판정, 확인한 신호 사실과 값, 비용과 전체 해시(`recordSha256`). 아래 "게이트 종료 기록" |
 
@@ -251,7 +251,8 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 입력 반려(룰 결과 불일치, 변조된 보조 신호, 정답 필드) | 없음 | 없음 | 없음 | **없음** |
 
 - 초안 전에 보류된 알림은 `human_review`가 조사 절을 만들고 검증해 무엇을 확인했는지 남긴다. 검증하지 못한 절은 보여 주지 않고 오류만 남긴다.
-- 검토 묶음의 `allowedDecisions`는 백엔드 이력 API와 같은 이름(`approved`, `revision_requested`, `rejected`)을 쓴다. 검증된 초안이 없거나 반려된 실행에는 `approved`가 없다.
+- 검토 묶음의 `allowedDecisions`는 백엔드 이력 API와 같은 이름(`approved`, `revision_requested`, `rejected`)을 쓴다. 검증된 초안이 없거나 반려된 실행, Judge가 보류하거나 실패한 실행에는 `approved`가 없다. Judge를 켜지 않은 실행은 검증만으로 승인할 수 있다.
+- 검토 묶음의 `run`에는 시작 시각과 묶음까지 걸린 시간(`durationSeconds`), LLM 노드 호출마다 이름·결과·걸린 시간과 시도별 오류 코드·재시도 안내 여부(`llmCalls[].attempts`)가 있다. 응답 문구나 키는 넣지 않는다.
 - 묶음에서 investigator의 판단 이유는 `unverifiedModelNotes`에만 있다. 초안, 조사 절, Judge 입력에는 들어가지 않는다.
 - 그래프 도구의 사실은 거래 ID를 최대 50건까지 기록한다(넘으면 `evidenceTruncated`). 조사 절과 판정 결과의 거래 ID는 기록된 만큼이고, Judge 입력에는 사실마다 최대 12건을 싣는다. `evidenceTxCount`는 기록된 건수이고, 상한에 걸려 실제 거래가 더 많은 사실에는 `evidenceTxCountIsMinimum`을 붙인다. 저장된 실모델 실행 52회의 마지막 체크리스트가 인용한 사실 459개 중 16개가 상한에 걸렸다.
 - Judge가 켜진 실행에서 문서 원문 스냅샷을 확인하지 못한 가설 인용은 Judge에 넘기지 않고 보류한다(`judge_evidence_unavailable`).
@@ -311,6 +312,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 - 고친 것: 섹션 항목 질문에 자기 근거 인용 규칙과 근거 부족 답을 적음, `find_cycles`를 계좌를 지나는 순환으로, typology 근거 문서를 앞 8개 대신 유형 참고 사례 우선 16개로, 정체 판정을 도구 실행 전으로.
 - 유형 가설의 근거 부족은 모델 형식 문제가 아니다. 색인의 순환 참고 사례가 자동차 무역·온라인 도박 업종 사례뿐이라 Judge가 이 거래에 적용할 근거가 없다고 봤다. 일반 순환 거래 유형 원문이 색인에 필요하다.
 - 반복 입금은 체크리스트에 지급 방식(현금)을 다루는 항목이 없어 보조 신호 자체를 판단하지 않는다.
+- 묶음의 `run` 기록(같은 날 5회): 실행은 17~23초이고, Judge 호출 한 번이 12~16초로 대부분을 쓴다. Judge가 재시도까지 하면 30초가 넘어 알림당 60초 상한에 가까워진다.
 
 ### 검증 구간 실험 결과 (2026-11-26, 설계 5차·6회 실행, 52건, $0.196, 벤치마크 아님)
 

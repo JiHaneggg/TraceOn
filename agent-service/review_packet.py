@@ -19,10 +19,13 @@ PACKET_VERSION = "1.0"
 
 
 def allowed_decisions(state):
-    """Without a verified draft there is nothing to approve."""
+    """Without a verified draft there is nothing to approve, and a Judge that held or failed has not
+    cleared the draft either (a run without a Judge is cleared by verification alone)."""
     verified = (state.get("status") != "rejected" and state.get("verification", {}).get("valid") is True
                 and state.get("sectionVerification", {}).get("valid") is True)
-    return ["approved", "revision_requested", "rejected"] if verified else ["revision_requested", "rejected"]
+    judged = ((state.get("judge") or {}).get("status", "passed") == "passed"
+              and (state.get("hold") or {}).get("node") != "report_judge")
+    return ["approved", "revision_requested", "rejected"] if verified and judged else ["revision_requested", "rejected"]
 
 
 def _investigation(state):
@@ -46,12 +49,21 @@ def _priority(state):
             "reviewSignals": [row["signalId"] for row in (state.get("alertContext") or {}).get("reviewSignals", [])]}
 
 
+def _run(budget, created_at):
+    """How long the run took up to this packet, and every LLM node call with its attempts."""
+    started = budget["deadlineAt"] - budget["maxSeconds"]
+    seconds = datetime.fromisoformat(created_at).timestamp() - started
+    return {"startedAt": datetime.fromtimestamp(started, timezone.utc).isoformat(),
+            "durationSeconds": round(seconds, 3), "llmCalls": budget.get("llmLog", [])}
+
+
 def build_packet(state, *, run_id=None, created_at=None):
     context, gate = state.get("alertContext") or {}, state.get("gate") or {}
     usage = {key: state["budget"][key] for key in ("llmCalls", "inputTokens", "outputTokens", "costUsd")}
+    created_at = created_at or datetime.now(timezone.utc).isoformat()
     packet = {
         "schemaVersion": PACKET_VERSION, "runId": run_id or f"RUN-{uuid4().hex}",
-        "createdAt": created_at or datetime.now(timezone.utc).isoformat(),
+        "createdAt": created_at,
         "identity": {**state.get("identity", {}),
                      **{key: (state.get("context") or {}).get(key) for key in ("contextId", "corpusSha256")}},
         "alert": {key: context.get(key) for key in ("targetTxId", "target", "flagged", "ruleIds", "reviewSignals", "scope")},
@@ -63,7 +75,7 @@ def build_packet(state, *, run_id=None, created_at=None):
         "sectionVerification": state.get("sectionVerification"),
         "typology": state.get("typology"),
         "report": state.get("report"), "verification": state.get("verification"), "judge": state.get("judge"),
-        "priority": _priority(state), "cost": usage,
+        "priority": _priority(state), "cost": usage, "run": _run(state["budget"], created_at),
         "humanReviewRequired": True, "readyForSubmission": False,
         "allowedDecisions": allowed_decisions(state),
     }

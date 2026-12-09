@@ -10,7 +10,6 @@ from __future__ import annotations
 from agent_judge import review_item, summarize_judgments
 from evidence_lookup import EvidenceError
 from investigation_section import fact_label
-from llm_client import LLMOutputError
 
 FACT_TRANSACTIONS = 12   # transactions shown per fact, out of those the fact recorded
 PREFIXES = ("investigation:", "typology:")
@@ -20,9 +19,9 @@ NOTE = ("investigation은 조사 에이전트의 체크리스트와 유형 가�
         "거래 수의 차이를 값의 모순으로 보지 않는다. investigation:과 typology: 항목은 그 항목의 factIds와 chunkIds를 근거로 검토하고, "
         "insufficient가 아닌 판정에는 그 항목 자신의 factIds를, typology: 항목은 자신의 chunkIds도 인용한다. "
         "조회 범위에서 확인되지 않았다는 문장은 조회 범위 안의 사실로만 검토하고 범위 밖의 부재를 요구하지 않는다.")
-# What check_section_items enforces, said to the model on the item itself: the shared claim_support
+# What own_evidence_downgrades enforces, said to the model on the item itself: the shared claim_support
 # question allows facts, paths or passages, so without this a model may support a hypothesis with
-# some other document, and the code then rejects the whole answer.
+# some other document, and the code then counts that item as insufficient.
 OWN_FACTS = (" supported나 contradicted로 판정하면 이 항목의 factIds 중 하나 이상을 인용한다. "
              "이 항목의 사실로 판단할 수 없으면 다른 사실로 대신하지 말고 insufficient로 답한다.")
 OWN_DOCUMENTS = (" supported나 contradicted로 판정하면 이 항목의 factIds 중 하나 이상과 이 항목의 chunkIds 중 하나 이상을 "
@@ -84,17 +83,40 @@ def extend_judge_input(payload, section, citations, edges):
             "investigation": {"note": NOTE, "section": section["markdown"], "sectionSha256": section["sectionSha256"]}}
 
 
-def check_section_items(payload, answer):
-    """A verdict on a section item must rest on that item's own evidence, not on some other ID."""
+# Fixed sentences for the one retry after a rejected Judge answer (rag-service agent_judge.decide codes).
+RETRY_HINTS = {
+    "incomplete_judgment_coverage": "입력의 모든 itemId를 한 번씩, 빠짐없이 판정한다.",
+    "unknown_or_duplicate_item_id": "입력에 있는 itemId만 한 번씩 쓴다.",
+    "unknown_evidence_id": "factIds와 chunkIds에는 입력의 facts와 sources에 있는 ID만 쓴다.",
+    "duplicate_evidence_id": "같은 ID를 한 항목에 두 번 인용하지 않는다.",
+    "missing_evidence_reference": "insufficient가 아닌 판정에는 근거 ID를 하나 이상 인용한다. 인용할 근거가 없으면 insufficient로 답한다.",
+    "missing_document_reference": "문서 근거 항목을 insufficient가 아니라고 판정하면 chunkId를 인용한다. 없으면 insufficient로 답한다.",
+    "invalid_reason": "reason은 비어 있지 않은 1,500자 이하의 문장이다.",
+}
+
+
+def own_evidence_downgrades(payload, answer):
+    """A verdict on a section item must rest on that item's own evidence, not on some other ID.
+
+    One that does not is not thrown away with the whole answer (the draft's verdicts are still good):
+    that item alone counts as insufficient, and the model's verdict and the failed check are kept
+    beside it. Run after agent_judge.decide accepted the answer. Returns (answer to decide on,
+    {itemId: {"modelVerdict", "codeCheck"}}).
+    """
     own = {item["itemId"]: item for item in payload["items"] if is_section_item(item["itemId"])}
+    rows, downgraded = [], {}
     for row in answer["items"]:
-        item = own.get(row["itemId"])
-        if item is None or row["verdict"] == "insufficient":
-            continue
-        if not set(row["factIds"]) & set(item["factIds"]):
-            raise LLMOutputError("section_fact_not_cited")
-        if item.get("chunkIds") and not set(row["chunkIds"]) & set(item["chunkIds"]):
-            raise LLMOutputError("hypothesis_document_not_cited")
+        item, code = own.get(row["itemId"]), None
+        if item is not None and row["verdict"] != "insufficient":
+            if not set(row["factIds"]) & set(item["factIds"]):
+                code = "section_fact_not_cited"
+            elif item.get("chunkIds") and not set(row["chunkIds"]) & set(item["chunkIds"]):
+                code = "hypothesis_document_not_cited"
+        if code:
+            downgraded[row["itemId"]] = {"modelVerdict": row["verdict"], "codeCheck": code}
+            row = {**row, "verdict": "insufficient"}
+        rows.append(row)
+    return {**answer, "items": rows}, downgraded
 
 
 def part_verdicts(items):

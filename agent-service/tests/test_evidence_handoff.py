@@ -21,7 +21,7 @@ from investigation_section import (FORBIDDEN, INTERPRETATIONS, LOOP_NOTES, NO_CU
                                    build_section, compose, fact_label, render, seal, verify_section)
 from investigation_state import initial_state
 from investigator import CHECKLIST, SCHEMA_NAME, make_graph_tools, new_investigation
-from judge_evidence import OWN_DOCUMENTS, OWN_FACTS, check_section_items, extend_judge_input, section_items
+from judge_evidence import OWN_DOCUMENTS, OWN_FACTS, extend_judge_input, own_evidence_downgrades, section_items
 from llm_client import LLMOutputError
 from synthetic_graphs import SCENARIOS
 
@@ -58,7 +58,8 @@ class Model:
             output = self.typology(payload) if callable(self.typology) else self.typology
         else:
             output = {"items": [self.judge(item, payload) for item in payload["items"]]}
-        base = {"model": self.model, "callsUsed": 1, "costUsd": 0.001, "responseId": f"resp_{name}",
+        base = {"name": name, "latencyMs": 5, "model": self.model, "callsUsed": 1, "costUsd": 0.001,
+                "responseId": f"resp_{name}",
                 "usage": {"inputTokens": 10, "outputTokens": 3}, "attempts": [{"responseId": "resp"}]}
         failure = None if output is not None else "llm_http_503"
         if failure is None:
@@ -166,7 +167,7 @@ class HandoffTests(unittest.TestCase):
                           "investigation:amount_pattern", "typology:cycle"})
         self.assertEqual(items["investigation:circularity"]["factIds"], lines["circularity"]["factIds"])
         self.assertLessEqual(set(items["typology:cycle"]["chunkIds"]), {row["chunkId"] for row in payload["sources"]})
-        # The model is told the citation rule that check_section_items enforces, on each section item.
+        # The model is told the citation rule that own_evidence_downgrades enforces, on each section item.
         self.assertTrue(items["typology:cycle"]["question"].endswith(OWN_DOCUMENTS))
         self.assertTrue(all(item["question"].endswith(OWN_FACTS) for key, item in items.items()
                             if key.startswith("investigation:")))
@@ -190,6 +191,13 @@ class HandoffTests(unittest.TestCase):
                          {packet["report"][key] for key in ("contextId", "corpusSha256", "graphSha256")})
         self.assertEqual(packet["allowedDecisions"], ["approved", "revision_requested", "rejected"])
         self.assertEqual(result["budget"]["llmCalls"], 4)   # two steps, typology, one Judge call for both parts
+        self.assertEqual(result["judge"]["downgradedItems"], [])
+        # Every LLM node call is in the packet with its attempts, and the run's duration.
+        self.assertEqual([row["name"] for row in packet["run"]["llmCalls"]],
+                         ["traceon_investigation_step", "traceon_investigation_step", "typology",
+                          "investigation_report_judge"])
+        self.assertEqual(sum(row["callsUsed"] for row in packet["run"]["llmCalls"]), packet["cost"]["llmCalls"])
+        self.assertGreaterEqual(packet["run"]["durationSeconds"], 0)
 
     def test_rag_draft_is_unchanged_and_still_verifies_on_its_own(self):
         result, _ = self.suspicious_run()
@@ -214,6 +222,16 @@ class HandoffTests(unittest.TestCase):
         packet = self.check_packet(result)
         self.assertIsNotNone(packet["report"])
         self.assertIsNotNone(packet["investigationSection"])
+        # A held Judge has not cleared the draft: nothing to approve yet.
+        self.assertEqual(packet["allowedDecisions"], ["revision_requested", "rejected"])
+
+    def test_a_judge_that_failed_leaves_nothing_to_approve(self):
+        model = Model([find_cycles, suspicious], cycle_hypothesis)
+        model.judge = lambda item, payload: None   # every Judge answer is rejected
+        result = self.run_flow(load_alert("cycle"), model)
+        self.assertEqual((result["hold"]["node"], result["hold"]["category"]), ("report_judge", "model_failure"))
+        self.assertIs(result["verification"]["valid"], True)
+        self.assertEqual(self.check_packet(result)["allowedDecisions"], ["revision_requested", "rejected"])
 
     def test_contradicted_hypothesis_rejects_the_run_and_cannot_be_approved(self):
         result, _ = self.suspicious_run(verdicts={"typology:cycle": "contradicted"})
@@ -221,13 +239,23 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(self.check_packet(result)["allowedDecisions"], ["revision_requested", "rejected"])
 
     def test_judge_cannot_support_an_item_with_some_other_items_evidence(self):
+        # That item alone counts as insufficient; the draft's verdicts and the call are kept.
         for item, cite, code in (
                 ("investigation:onward_flow", {"factIds": ["target.amountPaid"]}, "section_fact_not_cited"),
                 ("typology:cycle", {"chunkIds": []}, "hypothesis_document_not_cited")):
             with self.subTest(item):
                 result, _ = self.suspicious_run(cite={item: cite})
-                self.assertEqual(result["hold"]["reasonCode"], "llm_output_rejected:" + code)
-                self.assertEqual(result["hold"]["category"], "model_failure")
+                self.assertEqual((result["hold"]["category"], result["hold"]["reasonCode"]),
+                                 ("evidence_insufficient", "judge_insufficient_evidence"))
+                self.assertEqual(result["hold"]["downgradedItems"], [item])
+                self.assertEqual({name: part["status"] for name, part in result["judge"]["parts"].items()},
+                                 {"draft": "passed", "investigation": "held"})
+                judged = {row["itemId"]: row for row in result["judge"]["items"]}
+                self.assertEqual({key: judged[item][key] for key in ("verdict", "modelVerdict", "codeCheck")},
+                                 {"verdict": "insufficient", "modelVerdict": "supported", "codeCheck": code})
+                self.assertNotIn("modelVerdict", judged["investigation:circularity"])
+                self.assertEqual(result["budget"]["llmCalls"], 4)   # no retry spent on it
+                self.assertEqual(self.check_packet(result)["allowedDecisions"], ["revision_requested", "rejected"])
 
     def test_hypothesis_passage_without_its_original_is_not_judged(self):
         def tools(name, arguments):
@@ -511,8 +539,9 @@ class SectionTextTests(unittest.TestCase):
     def test_insufficient_verdicts_need_no_citation(self):
         item = section_items({"lines": [{"kind": "interpretation", "itemId": "onward_flow", "status": "benign",
                                          "text": "문장", "factIds": ["F1"], "chunkIds": []}]})
-        check_section_items({"items": item}, {"items": [{"itemId": "investigation:onward_flow", "verdict": "insufficient",
-                                                         "factIds": [], "chunkIds": []}]})
+        answer = {"items": [{"itemId": "investigation:onward_flow", "verdict": "insufficient", "factIds": [],
+                             "chunkIds": []}]}
+        self.assertEqual(own_evidence_downgrades({"items": item}, answer), (answer, {}))
 
     def test_composition_is_stable(self):
         from test_evidence_replay import investigated

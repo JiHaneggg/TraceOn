@@ -57,6 +57,23 @@ SUSPICION_MAXIMUM = {"forwarding.fastestForwardSeconds": PROFILE_CONFIG["quickFo
 # Tool facts that answer these items only when the call looked at the alert's own accounts, and for onward
 # flow only when it traced forward: a backward trace or another account's cycle answers a different question.
 SCOPED_ITEMS = {"onward_flow": "forward", "circularity": None}
+# Fixed sentences for the one retry after a rejected step (make_validator and contradiction codes).
+RETRY_HINTS = {
+    "checklist_coverage": "체크리스트 5개 항목을 모두 한 번씩 답한다.",
+    "invalid_fact_reference": "factIds에는 입력 facts에 있는 ID만, 중복 없이 쓴다.",
+    "status_without_fact": "unconfirmed가 아닌 항목은 사실을 하나 이상 인용한다. 인용할 사실이 없으면 unconfirmed로 둔다.",
+    "suspicion_from_alert_only": "alert.* 사실만으로는 suspicious가 될 수 없다. profile.*이나 inv.* 사실이 없으면 unconfirmed로 둔다.",
+    "suspicion_without_matching_evidence": "suspicious에는 suspicionEvidence에 적힌 종류의 사실을 인용한다. 없으면 unconfirmed로 둔다.",
+    "suspicion_contradicted_by_value": ("suspicious로 둔 항목이 인용한 사실의 값이나 대상이 의심을 보이지 않는다(0건·1개, 알림 계좌가 "
+                                        "아닌 계좌, 역방향 추적 등). 맞는 근거가 없으면 unconfirmed로 둔다."),
+    "known_cycle_denied": "룰이 CYCLE을 탐지했거나 알림 계좌의 cycleCount가 1 이상이면 circularity를 benign·not_applicable로 두지 않는다.",
+    "cycle_search_incomplete": "순환 탐색이 상한에 걸렸으면(cycleSearchTruncated) circularity를 benign·not_applicable로 두지 않는다.",
+    "conclusion_contradicts_checklist": "suspicious 항목이 있으면 no_suspicion이 아니고, 없으면 suspicious 결론을 내지 않는다.",
+    "invalid_tool_call": "도구를 부를 때는 conclusion을 null로 두고, 마지막 기회(final)에는 도구를 부르지 않는다.",
+    "tool_arguments": "도구 인자는 그 도구가 받는 것만, 허용된 계좌와 값으로 채운다.",
+    "invalid_conclusion": "conclude에서는 tool과 인자를 모두 null로 두고 conclusion을 고른다.",
+    "invalid_rationale": "rationale은 비어 있지 않은 600자 이하의 문장이다.",
+}
 STATUSES = ("unconfirmed", "suspicious", "benign", "not_applicable")
 CONCLUSIONS = ("suspicious", "no_suspicion", "undetermined")
 PROMPT = (
@@ -276,7 +293,7 @@ def make_investigator(client=None):
         result = client.call(name=SCHEMA_NAME, instructions=PROMPT,
                              payload=build_payload(state, investigation, facts, accounts, final),
                              schema=response_schema(fact_ids, account_keys, final), max_calls=usable,
-                             deadline=budget["deadlineAt"],
+                             deadline=budget["deadlineAt"], retry_hints=RETRY_HINTS,
                              validate=make_validator(fact_ids, account_keys, final, alert_fact_ids,
                                                      {row["factId"]: row for row in facts},
                                                      fact_scope(investigation["toolCalls"], focus_accounts(state))))
