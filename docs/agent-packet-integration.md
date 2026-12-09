@@ -88,3 +88,20 @@ data/agent-packets/<packetSha256>.json      (compose: /app/agent-packets:ro)
 ```
 
 조회 응답의 `packet.link`에 `error`가 있으면(예: `packet_corpus_mismatch`) 화면은 묶음을 보여 주되 저장에 연결할 수 없음을 표시한다.
+
+## 9. 공통 시연 환경 연결 검증 (2026-12-09)
+
+브랜치 `integration/team-demo-20261207` = `codex/team-share-20261207`(7ca89e0) + PR #9(백엔드, 5d1ca8b) + PR #8(에이전트, 57b3ae0). 팀 공유 ZIP(색인 `6e0e01fd…`, 시연 거래 1,977건 `f66b2ae9…`)으로 공통 Compose(18087)를 띄웠다.
+
+| 단계 | 결과 |
+|---|---|
+| 공통 시연 검증기(`verify-common-review-demo.py`) | 통과. 순환 69→72, 반복 입금 53→56, 인용 원문 대조, 사람 결정 3종 저장·복원 |
+| 묶음 생성(`run_packet.py`, offline) | 두 사례 모두 생성. 파일 이름 = 바이트 SHA-256. 묶음 `graphSha256`이 검증기의 확장 그래프 해시와 일치(순환 `2b27beaf…`, 반복 입금 `f5ea5416…`) |
+| 묶음 조회(`GET /api/review/packet`) | 두 사례 모두 후보 1개, `snapshotMatched: true` |
+| 초안 없는 승인 시도 | `decision_not_allowed`(409)로 거부 |
+| 저장 2종 × 2사례 | 초안+승인(`spring_verified_draft`), 초안 없이 반려(`packet_allowed_decisions`) 모두 저장 |
+| 백엔드 재시작 후 복원 | 저장본 4개 모두 무결성 검사 통과, 묶음 ID·연결 결과·사람 결정 일치 |
+
+재현: `python -B scripts/verify-packet-link.py verify --base-url http://127.0.0.1:18087 --output artifacts/packet-link/verify.json` → 백엔드 재시작 → `... restore --previous artifacts/packet-link/verify.json --output artifacts/packet-link/restore.json`
+
+**이번 검증의 한계**: 묶음을 모델 없이(offline) 만들어 조사가 `llm_not_configured`로 보류됐다. 그래서 묶음에 초안·문서 버전·조사 Judge가 없고, `corpusChecked`·`reportMatches`·`investigationJudge` 표시는 확인하지 못했다. 에이전트의 실제 모델(`--mode openai`) 묶음으로 같은 스크립트를 다시 실행하면 확인된다(스크립트는 묶음에 문서 버전이 있으면 `corpusChecked: true`를 요구한다).
