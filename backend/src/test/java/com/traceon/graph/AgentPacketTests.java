@@ -111,10 +111,31 @@ class AgentPacketTests {
         assertEquals("verified_draft_required",assertThrows(ApiException.class,()->history().save("snapshot-1",null,decision("rejected"),null)).code);
     }
     @Test void springVerifiedDraftAllowsApprovalAndRecordsADifferentAgentDraft() throws Exception {
-        var body=packet("2026-12-01T00:00:00Z",NO_DRAFT);body.put("report",obj("reportId","RPT-agent-draft"));String sha=write(body);
+        var body=packet("2026-12-01T00:00:00Z",List.of("approved","revision_requested","rejected"));body.put("report",obj("reportId","RPT-agent-draft"));String sha=write(body);
         String reviewId=str(reviews.prepare("snapshot-1",0),"reviewId");var history=history();
         var saved=history.save("snapshot-1",reviewId,decision("approved"),sha);var link=child(child(history.open(id(saved)),"agentPacket"),"link");
         assertEquals(false,link.get("reportMatches"));assertEquals(true,link.get("corpusChecked"));assertEquals("spring_verified_draft",link.get("decisionBasis"));
+    }
+    @Test void packetWithoutApprovalRefusesApprovalEvenWithASpringDraft() throws Exception {
+        // The agent's Judge held or failed: allowedDecisions has no approval, so a Spring draft does not reopen it.
+        String sha=write(packet("2026-12-01T00:00:00Z",NO_DRAFT));
+        String reviewId=str(reviews.prepare("snapshot-1",0),"reviewId");var history=history();
+        assertEquals("decision_not_allowed",assertThrows(ApiException.class,()->history.save("snapshot-1",reviewId,decision("approved"),sha)).code);
+        assertFalse(Files.exists(dir.resolve("archive.sqlite3")));
+        var saved=history.save("snapshot-1",reviewId,decision("revision_requested"),sha);
+        var opened=history.open(id(saved));
+        assertEquals("revision_requested",child(child(opened,"history"),"humanReview").get("decision"));
+        assertEquals("spring_verified_draft",child(child(opened,"agentPacket"),"link").get("decisionBasis"));
+    }
+    @Test void approvalSavedUnderTheEarlierRuleStillOpens() throws Exception {
+        // Before 2026-12-09 a Spring draft could approve a packet without approval; such entries must keep opening.
+        String sha=write(packet("2026-12-01T00:00:00Z",NO_DRAFT));
+        String reviewId=str(reviews.prepare("snapshot-1",0),"reviewId");var history=history();
+        var saved=history.save("snapshot-1",reviewId,decision("rejected"),sha);
+        var capture=copy(child(history.archive(id(saved)),"capture"));
+        capture.put("humanReview",decision("approved"));
+        var earlier=new HistoryStore(dir.resolve("earlier.sqlite3").toString());var old=earlier.put(capture);
+        assertEquals("approved",child(child(earlier.get(str(old.body(),"historyId")).body(),"capture"),"humanReview").get("decision"));
     }
     @Test void refusesPacketFromAnotherCorpusOrAnotherQuery() throws Exception {
         var otherCorpus=packet("2026-12-01T00:00:00Z",NO_DRAFT);child(otherCorpus,"identity").put("corpusSha256","f".repeat(64));String corpus=write(otherCorpus);
