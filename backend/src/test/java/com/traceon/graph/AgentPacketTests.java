@@ -90,7 +90,7 @@ class AgentPacketTests {
     }
     @Test void decisionWithoutDraftFollowsAllowedDecisionsAndReopensWithoutThePacketFolder() throws Exception {
         String sha=write(packet("2026-12-01T00:00:00Z",NO_DRAFT));var history=history();
-        assertEquals("decision_not_allowed",assertThrows(ApiException.class,()->history.save("snapshot-1",null,decision("approved"),sha)).code);
+        assertEquals("approval_requires_verified_draft",assertThrows(ApiException.class,()->history.save("snapshot-1",null,decision("approved"),sha)).code);
         var saved=history.save("snapshot-1",null,decision("rejected"),sha);
         Files.delete(packetsDir.resolve(sha+".json"));
         var cold=new HistoryService(mock(GraphService.class),mock(ReviewService.class),store());var opened=cold.open(id(saved));
@@ -98,6 +98,14 @@ class AgentPacketTests {
         assertEquals(sha,child(opened,"history").get("agentPacketSha256"));
         assertEquals("rejected",child(child(opened,"history"),"humanReview").get("decision"));
         assertEquals("packet_allowed_decisions",child(child(opened,"agentPacket"),"link").get("decisionBasis"));
+    }
+    @Test void approvalWithoutSpringDraftIsRefusedEvenIfTheAgentVerifiedItsOwnDraft() throws Exception {
+        var body=packet("2026-12-01T00:00:00Z",List.of("approved","revision_requested","rejected"));body.put("report",obj("reportId","RPT-agent-draft"));
+        String sha=write(body);var history=history();
+        assertEquals("approval_requires_verified_draft",assertThrows(ApiException.class,()->history.save("snapshot-1",null,decision("approved"),sha)).code);
+        String onlyRejected=write(packet("2026-12-01T03:00:00Z",List.of("rejected")));
+        assertEquals("decision_not_allowed",assertThrows(ApiException.class,()->history.save("snapshot-1",null,decision("revision_requested"),onlyRejected)).code);
+        assertFalse(Files.exists(dir.resolve("archive.sqlite3")));
     }
     @Test void decisionWithoutDraftOrPacketIsStillRefused() {
         assertEquals("verified_draft_required",assertThrows(ApiException.class,()->history().save("snapshot-1",null,decision("rejected"),null)).code);

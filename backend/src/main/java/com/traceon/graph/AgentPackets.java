@@ -109,8 +109,8 @@ public class AgentPackets {
 
     /**
      * Links a packet to the saved snapshot and, if present, the Spring draft.
-     * With a Spring draft, approval follows Spring's own verification; the packet's allowedDecisions
-     * applies only when there is no Spring draft (decision B in the design doc).
+     * With a Spring draft, approval follows Spring's own verification. Without one, approval is refused
+     * and the other decisions must be in the packet's allowedDecisions (decision B in the design doc).
      */
     static Map<String,Object> link(Packet packet,Map<String,Object> graph,Map<String,Object> ruleResult,
             Map<String,Object> review,String decision) {
@@ -128,8 +128,13 @@ public class AgentPackets {
             if(packet.body().get("report") instanceof Map<?,?> report && report.get("reportId")!=null)
                 reportMatches=report.get("reportId").equals(child(review,"report").get("reportId"));
         }
-        if(decision!=null && review==null && !((List<?>)packet.body().get("allowedDecisions")).contains(decision))
-            throw new ApiException(409,"decision_not_allowed","검증된 초안이 없는 조사 건에서는 이 결정을 저장할 수 없습니다.");
+        if(decision!=null && review==null) {
+            // Approval always needs a draft that Spring itself verified; an agent-verified draft in the packet is not enough.
+            if("approved".equals(decision))
+                throw new ApiException(409,"approval_requires_verified_draft","승인은 Spring이 검증한 초안과 함께 저장해 주세요. 조사 묶음만으로는 수정 요청·반려만 저장할 수 있습니다.");
+            if(!((List<?>)packet.body().get("allowedDecisions")).contains(decision))
+                throw new ApiException(409,"decision_not_allowed","이 조사 묶음에서 허용하지 않은 결정입니다.");
+        }
         return obj("snapshotMatched",true,"corpusChecked",corpusChecked,"reportMatches",reportMatches,
                 "decisionBasis",review!=null?"spring_verified_draft":"packet_allowed_decisions");
     }
