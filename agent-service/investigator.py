@@ -72,9 +72,14 @@ RETRY_HINTS = {
                                         "아닌 계좌, 역방향 추적 등). 맞는 근거가 없으면 unconfirmed로 둔다."),
     "known_cycle_denied": "룰이 CYCLE을 탐지했거나 알림 계좌의 cycleCount가 1 이상이면 circularity를 benign·not_applicable로 두지 않는다.",
     "cycle_search_incomplete": "순환 탐색이 상한에 걸렸으면(cycleSearchTruncated) circularity를 benign·not_applicable로 두지 않는다.",
+    "counterparty_link_missing": ("counterparty_role을 suspicious로 두면서 알림 계좌가 아닌 계좌의 프로필 사실을 인용했으면, 같은 호출의 "
+                                  "alertLink 사실(sentToAlert 또는 receivedFromAlert, 0보다 큰 값)도 함께 인용한다. 알림 계좌와 거래가 "
+                                  "없는 계좌의 사실로는 상대 계좌 역할을 suspicious로 두지 않는다."),
     "conclusion_contradicts_checklist": "suspicious 항목이 있으면 no_suspicion이 아니고, 없으면 suspicious 결론을 내지 않는다.",
     "invalid_tool_call": "도구를 부를 때는 conclusion을 null로 두고, 마지막 기회(final)에는 도구를 부르지 않는다.",
     "tool_arguments": "도구 인자는 그 도구가 받는 것만, 허용된 계좌와 값으로 채운다.",
+    "covered_tool_call": ("앞에서 같은 계좌에 더 넓은 범위로 부른 같은 도구의 결과에 이미 들어 있는 호출이다. 다른 계좌나 도구를 고르거나 "
+                          "conclude한다. 순환 탐색이 상한에 걸렸을 때(cycleSearchTruncated)만 범위를 좁혀 다시 부른다."),
     "invalid_conclusion": "conclude에서는 tool과 인자를 모두 null로 두고 conclusion을 고른다.",
     "invalid_rationale": "rationale은 비어 있지 않은 600자 이하의 문장이다.",
 }
@@ -109,6 +114,8 @@ PROMPT = (
     "- counterparty_role: 알림 계좌가 아닌 주요 상대 계좌의 흐름으로 판단한다. 주요 상대는 accounts에서 distance 1이고 알림 계좌와 "
     "거래가 많은 계좌다(sentToAlertAccounts: 알림 계좌로 보낸 건수, receivedFromAlertAccounts: 알림 계좌에서 받은 건수). "
     "그 계좌의 프로필이나 추적에서 통과(passThroughFound true, passThroughRatio), 빠른 전달, 높은 continuedShare가 보이면 suspicious, "
+    "suspicious로 둘 때는 그 계좌가 알림 계좌와 거래한 사실(alertLink.sentToAlert 또는 alertLink.receivedFromAlert, 0보다 큰 값)을 "
+    "흐름 사실과 함께 인용해 주요 상대임을 보인다. "
     "passThroughFound가 false이고 빠른 전달이 없거나 받은 돈이 없으면(flow.inCount 0) 경유할 수 없으므로 benign. "
     "알림 계좌 밖 상대가 없으면(outsideCounterparties 0) not_applicable. 상대 계좌의 업종은 데이터에 없으므로 업종을 추정해 판단하지 않는다.\n"
     "- amount_pattern: 여러 상대에 걸쳐 비슷한 금액이 반복되거나 보고 기준 바로 아래로 나뉘면 suspicious. "
@@ -121,6 +128,7 @@ PROMPT = (
     "조사 순서: 이미 있는 profile.* 사실로 판단할 수 있는 항목(onward_flow, source_pattern, amount_pattern, repeat_cash)부터 정한다. "
     "도구는 남은 항목을 확인하는 데 쓴다. circularity는 find_cycles, counterparty_role은 알림 계좌가 아닌 주요 상대 계좌"
     "(distance 1)에 account_profile, 자금이 어디서 왔거나 어디로 갔는지 불분명하면 trace_funds를 쓴다. "
+    "find_cycles와 trace_funds는 처음부터 필요한 가장 넓은 범위(홉, 창)로 부른다. 같은 계좌에 범위만 바꿔 다시 부르면 조회 한 번을 잃는다. "
     "수취 계좌만 정상으로 보여도 출처나 상대 계좌에서 세탁 구조가 드러날 수 있으니, 결론을 서두르지 말고 필요한 확인을 마친 뒤 conclude한다.\n"
     "rationale에는 판단 이유를 한국어 한두 문장으로 쓴다."
 )
@@ -203,10 +211,30 @@ def shows_suspicion(item, row, scope=None):
     return low is None or Decimal(str(row["value"])) >= Decimal(low)
 
 
+LINK_FACTS = ("alertLink.sentToAlert", "alertLink.receivedFromAlert")
+
+
+def unlinked_calls(fact_ids, facts):
+    """Profile calls on accounts outside the alert whose facts are cited without a tie to the alert.
+
+    account_profile of such an account records how many transactions it sent to and received from the
+    alert accounts (alertLink.*). A suspicious counterparty role that rests on that account's flow has to
+    show the tie too, with a count above zero: the Judge held such an item for lacking it. Only calls whose
+    link facts the model was shown are checked."""
+    unlinked = []
+    for call in dict.fromkeys(fact.split(".")[1] for fact in fact_ids if fact.startswith("inv.")):
+        offered = [f"inv.{call}.{name}" for name in LINK_FACTS if f"inv.{call}.{name}" in facts]
+        if offered and not any(fact in fact_ids and Decimal(str(facts[fact]["value"])) > 0 for fact in offered):
+            unlinked.append(call)
+    return unlinked
+
+
 def contradiction(item, status, fact_ids, facts, scope=None):
     """Public code when the cited or known values say the opposite of the status, else None."""
     if status == "suspicious" and not any(shows_suspicion(item, facts[fact], scope) for fact in fact_ids):
         return "suspicion_contradicted_by_value"
+    if item == "counterparty_role" and status == "suspicious" and unlinked_calls(fact_ids, facts):
+        return "counterparty_link_missing"
     if item != "circularity" or status not in {"benign", "not_applicable"}:
         return None
     own = {fact: row for fact, row in facts.items() if in_scope(item, fact, scope)}
@@ -218,10 +246,32 @@ def contradiction(item, status, fact_ids, facts, scope=None):
     return None
 
 
-def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None, scope=None, tools=TOOL_SPECS):
+def covered_by(action, earlier):
+    """Would this call only find part of what an earlier, wider call of the same tool on the same account
+    found? Cycles within fewer hops or a shorter window are among the wider search's cycles; a trace with
+    fewer hops in the same window and direction repeats the wider trace's first hop. A trace in a shorter
+    window is not covered: its counts are new. An identical call is left to the repeated-call stop, and a
+    narrower cycle search after one that hit its cap may finish where the wider one could not."""
+    if earlier.get("refused") or earlier["tool"] != action["tool"]:
+        return False
+    new, old = tool_arguments(action), earlier["arguments"]
+    if new == old or new["accountKey"] != old["accountKey"]:
+        return False
+    if action["tool"] == "find_cycles":
+        capped = any(fact.endswith(".cycleSearchTruncated") for fact in earlier.get("factIds", []))
+        return not capped and new["hops"] <= old["hops"] and new["windowHours"] <= old["windowHours"]
+    if action["tool"] == "trace_funds":
+        return (new["direction"] == old["direction"] and new["windowHours"] == old["windowHours"]
+                and new["hops"] <= old["hops"])
+    return False
+
+
+def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None, scope=None, tools=TOOL_SPECS,
+                   earlier_calls=()):
     """facts: {factId: row}; without it the cited values are not checked.
     scope: fact_scope() of the tool calls so far; without it tool facts are not checked for what they looked at.
-    tools: the tools offered (offered_tools); any other is refused."""
+    tools: the tools offered (offered_tools); any other is refused.
+    earlier_calls: the investigation's tool calls so far; a call they already cover is refused (covered_by)."""
     fact_ids, accounts, alert_fact_ids = set(fact_ids), set(accounts), set(alert_fact_ids)
 
     def validate(output):
@@ -257,6 +307,8 @@ def make_validator(fact_ids, accounts, final, alert_fact_ids=(), facts=None, sco
                     raise LLMOutputError("tool_arguments")
             if action["accountKey"] not in accounts or ("hops" in spec and action["hops"] not in spec["hops"]):
                 raise LLMOutputError("tool_arguments")
+            if any(covered_by(action, earlier) for earlier in earlier_calls):
+                raise LLMOutputError("covered_tool_call")
         elif (action["tool"] is not None or any(action[field] is not None for field in ARGUMENT_FIELDS)
               or output["conclusion"] not in CONCLUSIONS):
             raise LLMOutputError("invalid_conclusion")
@@ -317,7 +369,7 @@ def make_investigator(client=None, can_expand=False):
                              validate=make_validator(fact_ids, account_keys, final, alert_fact_ids,
                                                      {row["factId"]: row for row in facts},
                                                      fact_scope(investigation["toolCalls"], focus_accounts(state)),
-                                                     tools))
+                                                     tools, investigation["toolCalls"]))
         budget = charge_llm(budget, result)
         if result["status"] != "ok":
             return {**llm_hold(NODE, result), "budget": budget, "investigation": investigation}

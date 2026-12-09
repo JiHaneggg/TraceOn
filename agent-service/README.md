@@ -203,7 +203,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 - 도구는 알림 시각 이전 거래만 쓴다. 경로는 20개, 사실당 거래 ID는 50개, 작업 그래프는 2,000건이 상한이다. 순환 탐색이 상한에 걸려 0건이면 `cycleSearchTruncated`를 함께 내고, 그때는 순환 항목을 정상·해당 없음으로 닫을 수 없다(`cycle_search_incomplete`).
 - 도구 호출 기록에는 `toolsVersion`(현재 `graph-tools-v4`)이 붙는다. 재계산은 다른 버전의 기록을 `tool_version_mismatch`로 거부한다. v1(필드 없음)의 `find_cycles`는 그 계좌에서 출발해 돌아오는 순환만 셌고, v2의 `account_profile`에는 현금 사실이, v3에는 통과 구간 여부와 알림 계좌와의 거래 수가 없었으므로, 그때 저장한 실행은 지금 코드로 다시 검증되지 않는다.
 - 합성 테스트에는 `NoExpansionSource`(서브그래프만), 실제 데이터에는 `IndexSource`(원본 색인)를 쓴다. 저장소 없이 실행하면 `expand_account`는 거래를 더할 수 없으므로 도구 목록·응답 형식·검사에서 뺀다. 모델이 그래도 고르면 `invalid_tool_call`로 재시도한다.
-- LLM에 주는 계좌 목록에서 알림 계좌의 직접 상대(distance 1)는 알림 계좌로 보낸 건수와 받은 건수(`sentToAlertAccounts`, `receivedFromAlertAccounts`)를 함께 받고, 알림 계좌와 거래가 많은 순으로 앞에 선다. 상대 계좌에 `account_profile`을 부르면 같은 값이 사실(`alertLink.*`)로 남는다. 주요 상대 계좌를 고르고, 그 계좌가 알림의 어느 쪽인지 알고 판단하게 하려는 것이다.
+- LLM에 주는 계좌 목록에서 알림 계좌의 직접 상대(distance 1)는 알림 계좌로 보낸 건수와 받은 건수(`sentToAlertAccounts`, `receivedFromAlertAccounts`)를 함께 받고, 알림 계좌와 거래가 많은 순으로 앞에 선다. 상대 계좌에 `account_profile`을 부르면 같은 값이 사실(`alertLink.*`)로 남는다. 주요 상대 계좌를 고르고, 그 계좌가 알림의 어느 쪽인지 알고 판단하게 하려는 것이다. 상대 계좌 역할을 의심으로 두면서 알림 밖 계좌의 프로필 사실을 인용하면 같은 호출의 `alertLink.*`(0보다 큰 값)도 인용해야 한다(`counterparty_link_missing`, 한 번 재시도). 샘플 실행에서 Judge가 "조회한 계좌가 주요 상대라는 연결 근거가 없다"며 이 항목을 두 번 보류했다.
 
 **체크리스트 6항목** (`investigator.CHECKLIST`): `onward_flow`(경유·통과), `source_pattern`(집금·분산), `circularity`(순환), `counterparty_role`(주요 상대 계좌가 경유 계좌인지, 흐름 사실로 판단), `amount_pattern`(반복 금액·기준 이하 쪼개기), `repeat_cash`(알림 계좌의 현금 거래 반복, 특히 같은 상대의 반복 현금 입금. 현금 사실 `cash.*`로 판단). 상태는 `suspicious`, `benign`, `not_applicable`, `unconfirmed`다.
 
@@ -225,7 +225,7 @@ evidence_check --typology / fast_track--> typology --> str_writer --> verifier -
 | 미확인 0개, 의심 2개 이상 | `typology` | `evidence_sufficient` |
 | 미확인 0개, 의심 0개, 정상 2개 이상, LLM 결론 "혐의 없음", 도구 1회 이상 사용 | `human_review` | `no_suspicion_requires_review` (근거 사실 ID 기록) |
 | 그 외 결론 | 사람 검토 | `checklist_incomplete`, `checklist_mixed`, `closure_not_confirmed`, `closure_without_investigation` |
-| 같은 도구·인자 반복, 미확인이 2단계 연속 줄지 않음(미확인 0개는 제외) | 사람 검토 | `repeated_tool_call`, `unconfirmed_not_decreasing` (`no_progress`). 정체는 investigator가 결정한 직후에 판정하고, 요청한 도구는 실행하지 않는다(`gate.loop.skippedTool`) |
+| 같은 도구·인자 반복, 미확인이 2단계 연속 줄지 않음(미확인 0개는 제외) | 사람 검토 | `repeated_tool_call`, `unconfirmed_not_decreasing` (`no_progress`). 정체는 investigator가 결정한 직후에 판정하고, 요청한 도구는 실행하지 않는다(`gate.loop.skippedTool`). 같은 계좌에 더 넓게 부른 앞의 호출에 이미 포함되는 호출(순환 탐색의 홉·창을 줄임, 같은 창·방향 추적의 홉을 줄임)은 검사에서 `covered_tool_call`로 한 번 재시도한다. 앞의 순환 탐색이 상한에 걸렸으면 좁혀 다시 부를 수 있다. 지시문은 처음부터 가장 넓은 범위로 부르게 한다 |
 | LLM 예산·시간 소진 | 사람 검토 | `llm_budget_exhausted`, `deadline_exceeded` |
 
 - 조사 루프는 LLM 호출 2회를 유형 판별과 Judge 몫으로 남긴다(`RESERVED_LLM_CALLS`). Judge가 켜져 있으면 유형 판별은 재시도해도 Judge의 1회를 쓰지 않는다. 초안은 템플릿이라 LLM을 쓰지 않는다. 도구 3회(`maxIterations`) 뒤에는 도구 없이 결론만 내는 마지막 기회를 한 번 준다.

@@ -80,6 +80,59 @@ class ValidatorTests(unittest.TestCase):
         self.assert_rejects(step(tool("expand_account", "900:A")), "invalid_tool_call", validate)
         validate(step(tool("account_profile", "900:A")))
 
+    def test_a_suspicious_counterparty_role_shows_how_the_account_ties_to_the_alert(self):
+        def row(fact_id, value):
+            return {"factId": fact_id, "value": value, "evidenceTxIds": ["X"], "source": "graph_tools"}
+        facts = {r["factId"]: r for r in (row("inv.T2.forwarding.fastestForwardSeconds", 60),
+                                          row("inv.T2.alertLink.sentToAlert", 0), row("inv.T2.alertLink.receivedFromAlert", 3),
+                                          row("inv.T3.forwarding.fastestForwardSeconds", 60),
+                                          row("inv.T3.alertLink.sentToAlert", 0), row("inv.T3.alertLink.receivedFromAlert", 0),
+                                          row("inv.T4.continuedShare", "0.9"))}
+        validate = make_validator(list(facts), ["900:A"], final=False, facts=facts)
+
+        def judged(*fact_ids):
+            return step(CONCLUDE, "suspicious", counterparty_role=("suspicious", list(fact_ids)))
+        # The Judge held this: quick forwarding of some account, with nothing to say it is the alert's counterparty.
+        self.assert_rejects(judged("inv.T2.forwarding.fastestForwardSeconds"), "counterparty_link_missing", validate)
+        self.assert_rejects(judged("inv.T2.forwarding.fastestForwardSeconds", "inv.T2.alertLink.sentToAlert"),
+                            "counterparty_link_missing", validate)   # a zero count is no tie
+        validate(judged("inv.T2.forwarding.fastestForwardSeconds", "inv.T2.alertLink.receivedFromAlert"))
+        # An account that never traded with the alert accounts cannot carry the item.
+        self.assert_rejects(judged("inv.T3.forwarding.fastestForwardSeconds", "inv.T3.alertLink.receivedFromAlert"),
+                            "counterparty_link_missing", validate)
+        # A call without link facts (a trace) is not asked for one; benign needs no tie either.
+        validate(judged("inv.T4.continuedShare"))
+        validate(step(CONCLUDE, "no_suspicion", counterparty_role=("benign", ["inv.T3.forwarding.fastestForwardSeconds"])))
+
+    def test_a_call_a_wider_earlier_call_already_covers_is_refused(self):
+        def earlier(name, account="900:A", facts=(), **arguments):
+            spec = {"find_cycles": ("accountKey", "hops", "windowHours"),
+                    "trace_funds": ("accountKey", "direction", "hops", "windowHours")}[name]
+            given = {"accountKey": account, **arguments}
+            return {"callId": "T1", "tool": name, "arguments": {key: given[key] for key in spec},
+                    "refused": None, "factIds": list(facts)}
+
+        def check(previous, call, refused):
+            validate = make_validator(["F1"], ["900:A", "900:B"], final=False, earlier_calls=[previous])
+            if refused:
+                self.assert_rejects(step(call), "covered_tool_call", validate)
+            else:
+                validate(step(call))
+        wide_cycles = earlier("find_cycles", hops=4, windowHours=168)
+        check(wide_cycles, tool("find_cycles", "900:A", hops=3, windowHours=168), True)
+        check(wide_cycles, tool("find_cycles", "900:A", hops=4, windowHours=72), True)
+        check(wide_cycles, tool("find_cycles", "900:A", hops=4, windowHours=168), False)   # identical: the repeat stop
+        check(wide_cycles, tool("find_cycles", "900:B", hops=3, windowHours=168), False)   # another account
+        check(earlier("find_cycles", hops=2, windowHours=168), tool("find_cycles", "900:A", hops=3, windowHours=168),
+              False)   # wider than before: may find more
+        check(earlier("find_cycles", hops=4, windowHours=168, facts=["inv.T1.cycleSearchTruncated"]),
+              tool("find_cycles", "900:A", hops=3, windowHours=168), False)   # the wide search hit its cap
+        wide_trace = earlier("trace_funds", direction="forward", hops=2, windowHours=168)
+        check(wide_trace, tool("trace_funds", "900:A", direction="forward", hops=1, windowHours=168), True)
+        check(wide_trace, tool("trace_funds", "900:A", direction="forward", hops=2, windowHours=24), False)   # new counts
+        check(wide_trace, tool("trace_funds", "900:A", direction="backward", hops=1, windowHours=168), False)
+        check({**wide_cycles, "refused": "unknown_account"}, tool("find_cycles", "900:A", hops=3, windowHours=168), False)
+
     def test_valid_tool_call_and_conclusion_pass(self):
         self.validate(step(tool("account_profile", "900:A")))
         self.validate(step(CONCLUDE, "no_suspicion", counterparty_role=("benign", ["F1"])))
