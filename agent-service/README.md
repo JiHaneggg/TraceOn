@@ -355,12 +355,27 @@ V2 holdout 250건(경계 조정·지시문 수정에 쓰지 않은 표본)으로
 - 유형: 에이전트만 맞힌 13건, B2만 맞힌 7건(McNemar p = 0.26)으로 뚜렷한 차이가 아니다. 에이전트 49.0%는 holdout을 두 번째로 본 측정이다.
 - 사전 등록한 판정 세 가지(필터가 PPT 목표 달성, 순서가 위험 점수보다 나음, 유형 60% 이상) 모두 미달이다. 배관 확인은 검증 구간 6건($0.003)으로만 했고 지시문은 고치지 않았다.
 
+**FAN_IN 근거의 Cash** (`count_fan_in_cash.py`, 2026-12-10, 모델 호출 없음, 같은 187건): 근거 정책 v1은 FAN_IN 근거 거래가 **전부** Cash일 때만 조건을 충족으로 봐서 모든 집금 초안에 "Cash 조건 미충족"이 들어갔다(11/27 점검: FAN_IN 214건 중 전부 Cash 0건). 12/7 공유 색인의 정책 v2(`37947d1`)는 이 조건을 빼고 "조회된 집금 근거 N건 중 M건이 Cash"만 적는다.
+
+| | 세탁 88 | 정상 99 |
+|---|---|---|
+| FAN_IN 탐지가 있는 알림 | 81 | 93 |
+| 근거가 전부 Cash (v1 조건 충족) | 0/81 | 0/93 |
+| 근거에 Cash가 섞임 | 25/81 (31%) | 41/93 (44%) |
+| 근거 거래 중 Cash | 119/1,113 (11%) | 217/1,822 (12%) |
+| 대상 거래가 Cash | 4/88 (5%) | 11/99 (11%) |
+
+- v1 조건은 독립 표본에서도 한 번도 충족되지 않는다. v2로 바꾼 것이 맞다.
+- Cash는 세탁을 가리키지 않는다. Cash가 섞인 FAN_IN은 오히려 정상 쪽에 조금 더 많다(Fisher p = 0.086, 대상 거래는 p = 0.11). 체크리스트의 반복 현금 항목이 정상 71/99, 세탁 40/88에서 의심으로 나온 것과 같은 방향이다. 초안의 Cash 건수는 관찰 사실로만 두고 의심 근거로 쓰지 않는다.
+- 이 브랜치의 rag-service는 아직 정책 v1 코드다. 시연 샘플 v4 묶음에는 FAN_IN 탐지가 없어 이 문구가 나오지 않는다.
+
 **결론**: 게이트(0건 종료), 검토 순서, 유형 정확도(수정 후에도 다수 유형 기준선 미만) 모두 독립 표본에서 에이전트의 효과를 보이지 못했다. 오탐을 줄이는 것은 룰+ML 위험 점수다. 에이전트는 알림을 닫거나 순위를 정하지 않고, 사람 검토에 근거 ID가 달린 체크리스트·초안·검증 결과를 붙인다. 유형 가설은 참고 정보일 뿐이다. 여러 단계 조사는 LLM 1회 판정(B2)보다 비용 약 9배, 시간 약 6배를 쓰지만 검토 순서 성능은 같았다. 이 정리가 검토 시간이나 판단을 개선하는지는 측정하지 않았다.
 
 ```powershell
 .venv\Scripts\python -B agent-service/compare_review_order.py --mode openai --env-file .env --output <결과>.json
 .venv\Scripts\python -B agent-service/compare_single_call.py --mode openai --env-file .env --output <결과>.json `
     --compare <compare_review_order 결과>.json
+.venv\Scripts\python -B agent-service/count_fan_in_cash.py --output <결과>.json
 .venv\Scripts\python -B agent-service/compare_typology.py --mode openai --env-file .env --output <결과>.json `
     --rag-service <색인을 만든 rag-service> --corpus <색인>\index.json
 ```
