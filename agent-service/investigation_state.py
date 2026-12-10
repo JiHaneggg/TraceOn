@@ -41,8 +41,11 @@ class InvestigationState(TypedDict, total=False):
     context: dict        # rag-service evidence context used by typology and the draft
     typology: dict
     report: dict
+    investigationSection: dict   # checklist and typology hypothesis with their evidence IDs, next to the draft
     verification: dict
+    sectionVerification: dict
     judge: dict
+    reviewPacket: dict   # what a person receives, if the run reached human_review
     humanReviewRequired: bool
     readyForSubmission: bool
     hold: dict           # why the run went to human review: category, node, reasonCode
@@ -81,13 +84,25 @@ def remaining_llm_calls(budget):
     return max(0, budget["maxLlmCalls"] - budget["llmCalls"])
 
 
+ATTEMPT_FIELDS = ("attempt", "outcome", "errorCode", "httpStatus", "latencyMs", "waitSeconds", "retryNote", "responseId")
+
+
+def call_record(result):
+    """One LLM node call for the packet: why each attempt failed and how long it took. Public codes only."""
+    return {"name": result.get("name"), "status": result.get("status"), "reasonCode": result.get("reasonCode"),
+            "callsUsed": result["callsUsed"], "latencyMs": result.get("latencyMs"),
+            "attempts": [{key: row[key] for key in ATTEMPT_FIELDS if row.get(key) is not None}
+                         for row in result.get("attempts", [])]}
+
+
 def charge_llm(budget, result):
-    """Add one LLMClient result (all attempts, including failed ones) to the alert budget."""
+    """Add one LLMClient result (all attempts, including failed ones) to the alert budget and its call log."""
     usage = result["usage"]
     return {**budget, "llmCalls": budget["llmCalls"] + result["callsUsed"],
             "costUsd": round(budget["costUsd"] + (result["costUsd"] or 0.0), 6),
             "inputTokens": budget["inputTokens"] + usage["inputTokens"],
-            "outputTokens": budget["outputTokens"] + usage["outputTokens"]}
+            "outputTokens": budget["outputTokens"] + usage["outputTokens"],
+            "llmLog": [*budget.get("llmLog", []), call_record(result)]}
 
 
 def hold(node, category, reason_code, *, llm_calls=0, **details):

@@ -14,7 +14,8 @@ Adapters decide how far a run goes:
 - llm_client only: the investigation loop; a typology handoff ends the run with
   the route recorded (development runs without the RAG index).
 - llm_client and call_tool: typology, draft, verification, optional Judge and
-  human review.
+  human review. A run held before typology passes typology_hint on its way to
+  human_review: a cited hypothesis for the reviewer, no draft, the hold unchanged.
 Held runs go to human_review whenever a model is attached.
 """
 from __future__ import annotations
@@ -25,9 +26,9 @@ from langgraph.graph import END, START, StateGraph
 
 from alert_context import alert_context
 from basic_profile import make_basic_profile
-from evidence_check import make_evidence_check
+from evidence_check import make_evidence_check, stalled_counts
 from investigation_state import InvestigationState, initial_state
-from investigation_steps import human_review, make_report_judge, make_typology, make_verifier, make_writer
+from investigation_steps import make_human_review, make_report_judge, make_typology, make_verifier, make_writer
 from investigator import make_graph_tools, make_investigator
 
 RECURSION_LIMIT = 25
@@ -51,7 +52,9 @@ def after_investigator(state):
         return "human_review"
     if state["status"] != "running":
         return "stop"
-    return "tool" if state["investigation"]["pendingAction"] else "check"
+    investigation = state["investigation"]
+    # A stalled checklist is decided before the requested tool runs: no decision would read its result.
+    return "tool" if investigation["pendingAction"] and stalled_counts(investigation) is None else "check"
 
 
 def build_graph(similarity_source=None, *, risk_source=None, gate_config=None, llm_client=None,
@@ -62,7 +65,7 @@ def build_graph(similarity_source=None, *, risk_source=None, gate_config=None, l
     risk_source: the team's HybridRiskScore (rule+ML), the gate's main routing signal.
     gate_config: evidence_check settings; defaults to the tuned gate_config.json.
     llm_client: LLMClient for the investigator, typology and Judge; None runs the gate only.
-    graph_source: store for expand_account (IndexSource); defaults to subgraph only.
+    graph_source: store for expand_account (IndexSource); without one the tool is not offered.
     call_tool: rag-service AgentTools.call for typology, draft, verification and Judge.
     judge_enabled: run the report Judge after a verified draft.
     """
@@ -79,20 +82,26 @@ def build_graph(similarity_source=None, *, risk_source=None, gate_config=None, l
         builder.add_edge("evidence_check", END)
         return builder.compile(checkpointer=checkpointer)
 
-    builder.add_node("investigator", make_investigator(llm_client))
+    builder.add_node("investigator", make_investigator(llm_client, can_expand=graph_source is not None))
     builder.add_node("graph_tools", make_graph_tools(graph_source))
-    builder.add_node("human_review", human_review)
+    builder.add_node("human_review", make_human_review(call_tool))
     classify = "typology" if call_tool is not None else END
+    # A run held before typology still gets a cited hypothesis for the reviewer when RAG is attached.
+    held = "human_review"
+    if call_tool is not None:
+        builder.add_node("typology_hint", make_typology(llm_client, call_tool, hint=True))
+        builder.add_edge("typology_hint", "human_review")
+        held = "typology_hint"
     builder.add_conditional_edges("evidence_check", after_check, {
-        "stop": END, "human_review": "human_review", "investigate": "investigator",
+        "stop": END, "human_review": held, "investigate": "investigator",
         "fast_track": classify, "typology": classify,
     })
     builder.add_conditional_edges("investigator", after_investigator,
-                                  {"human_review": "human_review", "stop": END, "tool": "graph_tools",
+                                  {"human_review": held, "stop": END, "tool": "graph_tools",
                                    "check": "evidence_check"})
     builder.add_edge("graph_tools", "evidence_check")
     if call_tool is not None:
-        builder.add_node("typology", make_typology(llm_client, call_tool))
+        builder.add_node("typology", make_typology(llm_client, call_tool, judge_after=judge_enabled))
         builder.add_node("str_writer", make_writer(call_tool))
         builder.add_node("verifier", make_verifier(call_tool))
         builder.add_conditional_edges("typology", stop_unless_running, {"continue": "str_writer", "stop": "human_review"})

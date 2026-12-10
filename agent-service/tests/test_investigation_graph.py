@@ -86,7 +86,8 @@ class InvestigationGraphTests(unittest.TestCase):
             if not payload["toolHistory"]:
                 return {"checklist": [{"itemId": item, "status": "unconfirmed", "factIds": []} for item in CHECKLIST],
                         "action": {"type": "call_tool", "tool": "find_cycles",
-                                   "accountKey": payload["accounts"][0]["accountKey"], "direction": None,
+                                   # The target transfer closes the cycle, so it is found from the receiver.
+                                   "accountKey": payload["accounts"][1]["accountKey"], "direction": None,
                                    "hops": 3, "windowHours": 168},
                         "conclusion": None, "rationale": "순환 경로를 확인한다."}
             cycle = next(row["factId"] for row in payload["facts"] if row["factId"].endswith(".cycleCount"))
@@ -94,7 +95,8 @@ class InvestigationGraphTests(unittest.TestCase):
                         "onward_flow": ("suspicious", ["profile.sender.forwarding.passThroughRatio"]),
                         "source_pattern": ("benign", ["profile.receiver.flow.inCounterparties"]),
                         "counterparty_role": ("not_applicable", ["profile.sender.flow.outCount"]),
-                        "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"])}
+                        "amount_pattern": ("benign", ["profile.receiver.amounts.justBelowThresholdCount"]),
+                        "repeat_cash": ("benign", ["profile.receiver.cash.inCount"])}
             return {"checklist": [{"itemId": item, "status": statuses[item][0], "factIds": statuses[item][1]}
                                   for item in CHECKLIST],
                     "action": {"type": "conclude", "tool": None, "accountKey": None, "direction": None,
@@ -121,6 +123,9 @@ class InvestigationGraphTests(unittest.TestCase):
             if name == "generate_review_report":
                 self.assertEqual(arguments["corpusSha256"], "document-version")
                 return {"reportId": "draft", "contextId": "context"}
+            if name == "get_citation":
+                return {"citation": {"chunkId": arguments["chunkId"], "text": "근거"},
+                        "sourceVerification": {"status": "snapshot_checked"}}
             return {"reportId": arguments["report"]["reportId"], "valid": True}
 
         result = self.run(load_alert("cycle"), llm_client=Model(), call_tool=tools)
@@ -138,18 +143,79 @@ class InvestigationGraphTests(unittest.TestCase):
         self.assertEqual(result["budget"]["llmCalls"], 3)
         self.assertTrue(result["humanReviewRequired"])
         self.assertFalse(result["readyForSubmission"])
-        self.assertEqual(tool_calls, ["build_evidence_context", "generate_review_report", "verify_review_report"])
+        # The verifier also looks up the passage the hypothesis cites.
+        self.assertEqual(tool_calls, ["build_evidence_context", "generate_review_report", "verify_review_report",
+                                      "get_citation"])
 
-    def test_typology_checks_the_rule_evidence_id_and_closed_cycle_focus(self):
+    def test_typology_checks_the_evidence_id_and_no_longer_forces_a_closed_cycle(self):
         from investigation_steps import check_typology_choice
         from llm_client import LLMOutputError
         observed = {"alert.F1.ruleId": "fan_in", "alert.F2.ruleId": "cycle"}
         with self.assertRaises(LLMOutputError):
             check_typology_choice({"choice": "cycle", "factIds": ["alert.F1.ruleId"]}, observed, "cycle")
         with self.assertRaises(LLMOutputError):
-            check_typology_choice({"choice": "fan_in", "factIds": ["alert.F1.ruleId"]}, observed, "cycle")
+            check_typology_choice({"choice": "fan_in", "factIds": ["alert.F2.ruleId"]}, observed, "cycle")
+        # A closed cycle is looked at first, but another shape the facts show may be chosen.
+        check_typology_choice({"choice": "fan_in", "factIds": ["alert.F1.ruleId"]}, observed, "cycle")
+        check_typology_choice({"choice": "other", "factIds": ["alert.F1.ruleId"]}, observed, "cycle")
         check_typology_choice({"choice": "cycle", "factIds": ["alert.F2.ruleId"]}, observed, "cycle")
         check_typology_choice({"choice": "uncertain", "factIds": []}, observed, "cycle")
+        # Repeated cash has no rule: it needs a fact that showed it, like the rule patterns do.
+        cash = {"alert.signal.repeatCashDeposit.transactionCount": "repeat_cash"}
+        check_typology_choice({"choice": "repeat_cash", "factIds": list(cash)}, cash, None)
+        with self.assertRaises(LLMOutputError):
+            check_typology_choice({"choice": "repeat_cash", "factIds": ["profile.receiver.flow.inCount"]}, cash, None)
+        with self.assertRaises(LLMOutputError):
+            check_typology_choice({"choice": "repeat_cash", "factIds": list(cash)}, {}, None)
+
+    def test_typology_sees_the_alert_accounts_shape_and_the_cycles_the_investigation_found(self):
+        from investigation_steps import typology_evidence
+
+        def fact(fact_id, value):
+            return {"factId": fact_id, "value": value, "evidenceTxIds": ["T0"], "source": "x"}
+
+        evidence = [fact("profile.receiver.flow.inCounterparties", 5), fact("profile.receiver.flow.outCounterparties", 1),
+                    fact("profile.sender.flow.outCounterparties", 3), fact("profile.sender.flow.inCount", 2),
+                    fact("profile.sender.flow.inCounterparties", 9),
+                    fact("inv.T1.cycleCount", 2), fact("inv.T2.cycleCount", 4), fact("inv.T2.flow.inCounterparties", 9),
+                    fact("profile.receiver.amounts.largestSimilarAmountGroup", 7)]
+        state = {"identity": {"targetTxId": "T0"}, "evidence": evidence,
+                 "alertContext": {"findings": [], "target": {"fromAccountKey": "A", "toAccountKey": "B"}},
+                 "investigation": {"decisions": [{"checklist": []}],
+                                   "toolCalls": [{"callId": "T1", "arguments": {"accountKey": "B"}},
+                                                 {"callId": "T2", "arguments": {"accountKey": "C"}}]}}
+        facts, observed, preferred = typology_evidence(state)
+        # Gathering at the receiver, splitting at the sender, a cycle through an alert account. A count of
+        # one shows nothing, a sender that gathered is not fan-in, and another account's shape is its own.
+        self.assertEqual(observed, {"profile.receiver.flow.inCounterparties": "fan_in",
+                                    "profile.sender.flow.outCounterparties": "fan_out", "inv.T1.cycleCount": "cycle"})
+        self.assertIsNone(preferred)
+        shown = [row["factId"] for row in facts]
+        self.assertEqual(shown[:3], list(observed))
+        self.assertLessEqual({"profile.sender.flow.inCounterparties", "profile.sender.flow.inCount",
+                              "profile.receiver.flow.outCounterparties"}, set(shown[3:6]))
+
+    def test_typology_sees_the_typology_references_that_the_context_lists_last(self):
+        from investigation_steps import MAX_TYPOLOGY_SOURCES, typology_sources
+
+        def row(chunk, role=None):
+            return {"chunkId": chunk, "section": "s", "text": "t", **({"citationRole": role} if role else {})}
+
+        # As in the cycle demo: twelve reporting and due diligence provisions, then two references.
+        provisions = [row(f"kr:{n}", "primary" if n % 2 else "supporting") for n in range(12)]
+        references = [row("ref:underground", "policy_reference"), row("ref:gambling", "policy_reference")]
+        sources = typology_sources({"citations": provisions + references})
+        self.assertEqual(list(sources)[:2], ["ref:underground", "ref:gambling"])
+        self.assertEqual(sources["ref:underground"]["role"], "policy_reference")
+        self.assertEqual(len(sources), 14)
+        crowded = typology_sources({"citations": provisions * 2 + references})   # duplicates collapse by ID
+        self.assertLessEqual(len(crowded), MAX_TYPOLOGY_SOURCES)
+        self.assertIn("ref:gambling", crowded)
+        many = typology_sources({"citations": [row(f"kr:{n}", "supporting") for n in range(30)] + references})
+        self.assertEqual(len(many), MAX_TYPOLOGY_SOURCES)
+        self.assertIn("ref:gambling", many)
+        # An index without roles keeps its own order.
+        self.assertEqual(list(typology_sources({"citations": [row("a"), row("b")]})), ["a", "b"])
 
     def test_review_ranking_keeps_the_same_budget_and_respects_the_queue(self):
         from evaluate_investigation import review_ranking

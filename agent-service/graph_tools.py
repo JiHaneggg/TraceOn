@@ -16,17 +16,25 @@ from basic_profile import PROFILE_CONFIG, pattern_hints, profile_account, profil
 from graph_contract import EDGE_FIELDS
 
 NODE = "graph_tools"
+# Recorded on every tool call. Replay recomputes facts with this code, so a record from tools that
+# computed differently is refused as such rather than reported as tampered. v1 (no field):
+# find_cycles counted only cycles that started and ended at the account. v2: account_profile had no
+# cash facts. v3: no pass-through flag, and nothing on how a counterparty trades with the alert accounts.
+TOOLS_VERSION = "graph-tools-v4"
+LEGACY_TOOLS_VERSION = "graph-tools-v1"
 TOOL_SPECS = {
     "trace_funds": {
         "description": "Follow money from one account forward (onward transfers after it arrived) or backward "
                        "(where it came from), chronologically, 1-2 hops, within a window before the alert.",
         "arguments": ("accountKey", "direction", "hops", "windowHours"), "hops": (1, 2)},
     "find_cycles": {
-        "description": "Find chronological paths that leave an account and return to it within 2-4 hops.",
+        "description": "Find chronological cycles of 2-4 hops that pass through an account: money that leaves "
+                       "an account and comes back to it, with this account anywhere on the way.",
         "arguments": ("accountKey", "hops", "windowHours"), "hops": (2, 3, 4)},
     "account_profile": {
-        "description": "Profile any account: counterparties, bursts, deposit-to-withdrawal time, pass-through, "
-                       "repeated or just-below-threshold amounts, and its pattern hints.",
+        "description": "Profile any account: counterparties, bursts, deposit-to-withdrawal time, pass-through "
+                       "(found or not), repeated or just-below-threshold amounts, cash, its pattern hints, and for "
+                       "a counterparty how many transactions it sent to and received from the alert accounts.",
         "arguments": ("accountKey",)},
     "expand_account": {
         "description": "Load up to 50 more past transactions of one account from the transaction store "
@@ -89,15 +97,37 @@ def distances(edges, focus):
     return found
 
 
+def alert_links(edges, focus):
+    """Per account outside the alert: transactions it sent to, and received from, the alert accounts."""
+    alert, sent, received = set(focus), defaultdict(list), defaultdict(list)
+    for edge in edges:
+        source, target = edge["fromAccountKey"], edge["toAccountKey"]
+        if target in alert and source not in alert:
+            sent[source].append(edge["txId"])
+        elif source in alert and target not in alert:
+            received[target].append(edge["txId"])
+    return sent, received
+
+
 def candidate_accounts(edges, focus, limit=150):
-    """Accounts the LLM may name: sender, receiver, then nearest to the alert and busiest."""
+    """Accounts the LLM may name: sender, receiver, then nearest to the alert. Among the alert's direct
+    counterparties the ones that traded most with the alert accounts come first (its main counterparties),
+    each with how many transactions it sent to and received from them."""
     found = distances(edges, focus)
     counts = Counter(key for edge in edges for key in (edge["fromAccountKey"], edge["toAccountKey"]))
+    sent, received = alert_links(edges, focus)
     roles = {focus[0]: "sender", focus[-1]: "receiver"} if focus else {}
     rank = {key: position for position, key in enumerate(focus)}
-    ordered = sorted(found, key=lambda key: (found[key], rank.get(key, len(focus)), -counts[key], key))[:limit]
-    return [{"accountKey": key, "role": roles.get(key, "counterparty"), "distance": found[key],
-             "transactions": counts[key]} for key in ordered]
+    ordered = sorted(found, key=lambda key: (found[key], rank.get(key, len(focus)),
+                                             -len(sent[key]) - len(received[key]), -counts[key], key))[:limit]
+    rows = []
+    for key in ordered:
+        row = {"accountKey": key, "role": roles.get(key, "counterparty"), "distance": found[key],
+               "transactions": counts[key]}
+        if found[key] == 1:
+            row.update(sentToAlertAccounts=len(sent[key]), receivedFromAlertAccounts=len(received[key]))
+        rows.append(row)
+    return rows
 
 
 def tool_arguments(action):
@@ -120,7 +150,7 @@ def execute(action, call_id, edges, as_of, focus, budget, source):
     if tool == "find_cycles":
         return {**base, **_cycles(call_id, edges, account, arguments, end)}
     if tool == "account_profile":
-        return {**base, **_profile(call_id, edges, account)}
+        return {**base, **_profile(call_id, edges, account, focus)}
     return {**base, **_expand(call_id, edges, account, end, focus, budget, source)}
 
 
@@ -179,41 +209,65 @@ def _trace(call_id, edges, account, arguments, end):
         pieces.append(f"{len(second)} second-hop transfers; {share} of first-hop transfers continued")
     if forward:
         arrived = incoming[account]
-        inflow, outflow = _totals(arrived, "amountReceived", "receivingCurrency"), _totals(first, amount, currency)
+        # Only what left once money had arrived can have been passed on; earlier payments are not forwarding.
+        passed = [edge for edge in first if arrived and _time(edge) >= _time(arrived[0])]
+        inflow, outflow = _totals(arrived, "amountReceived", "receivingCurrency"), _totals(passed, amount, currency)
         arrived_ids = [edge["txId"] for edge in arrived]
         facts += [_fact(call_id, f"inflowInWindow.{code}", str(total), arrived_ids) for code, total in inflow.items()]
         for code in sorted(set(inflow) & set(outflow)):
             if inflow[code] > 0:
                 share = str((outflow[code] / inflow[code]).quantize(RATIO))
-                facts.append(_fact(call_id, f"forwardedShare.{code}", share, arrived_ids + first_ids))
+                facts.append(_fact(call_id, f"forwardedShare.{code}", share,
+                                   arrived_ids + [edge["txId"] for edge in passed]))
                 pieces.append(f"forwarded {share} of {code} inflow")
     return {"facts": [row for row in facts if row["evidenceTxIds"]], "summary": "; ".join(pieces)}
 
 
 def _cycles(call_id, edges, account, arguments, end):
+    """Chronological cycles that pass through the account, wherever on the cycle it sits.
+
+    A cycle starts at the account that sent its earliest transfer and returns there; the money
+    the rule saw leave the receiver and come back through the alert transfer is the same cycle
+    seen from the sender, so both accounts find it.
+    """
     hops, window = arguments["hops"], arguments["windowHours"]
     start = end - timedelta(hours=window)
+    usable = _usable(edges, start, end)
     outgoing = defaultdict(list)
-    for edge in sorted(_usable(edges, start, end), key=lambda e: (e["timestamp"], e["txId"])):
+    for edge in sorted(usable, key=lambda e: (e["timestamp"], e["txId"])):
         outgoing[edge["fromAccountKey"]].append(edge)
-    stack, found, steps = [(account, [], start)], [], 0
-    while stack and steps < MAX_CYCLE_STEPS and len(found) < MAX_PATHS:
-        node, path, previous = stack.pop()
-        visited = {e["fromAccountKey"] for e in path}
-        for edge in outgoing[node]:
-            steps += 1
-            if _time(edge) < previous:
-                continue
-            route = path + [edge]
-            if edge["toAccountKey"] == account:
-                found.append(route)
-            elif len(route) < hops and edge["toAccountKey"] not in visited:
-                stack.append((edge["toAccountKey"], route, _time(edge)))
+    # Every account on a cycle of at most `hops` transfers is within hops // 2 of the account.
+    near = distances(usable, [account])
+    origins = sorted((key for key, steps_away in near.items() if steps_away <= hops // 2),
+                     key=lambda key: (near[key], key))
+    found, seen, steps = [], set(), 0
+    for origin in origins:
+        stack = [(origin, [], start)]
+        while stack and steps < MAX_CYCLE_STEPS and len(found) < MAX_PATHS:
+            node, path, previous = stack.pop()
+            visited = {e["fromAccountKey"] for e in path}
+            for edge in outgoing[node]:
+                if steps >= MAX_CYCLE_STEPS:
+                    break
+                steps += 1
+                if _time(edge) < previous:
+                    continue
+                route = path + [edge]
+                if edge["toAccountKey"] == origin:
+                    key = frozenset(e["txId"] for e in route)
+                    if account in {e["fromAccountKey"] for e in route} and key not in seen:
+                        seen.add(key)
+                        found.append(route)
+                elif len(route) < hops and edge["toAccountKey"] not in visited:
+                    stack.append((edge["toAccountKey"], route, _time(edge)))
     truncated = steps >= MAX_CYCLE_STEPS or len(found) >= MAX_PATHS
     if not found:
-        checked = [edge["txId"] for edge in outgoing[account]] or _account_tx(edges, account)
+        checked = _account_tx(usable, account) or _account_tx(edges, account)
         facts = [_fact(call_id, "cycleCount", 0, checked)]
-        return {"facts": facts, "summary": f"no cycle back to {account} within {hops} hops and {window}h"}
+        if truncated:   # a capped search that found nothing has not shown that there is no cycle
+            facts.append(_fact(call_id, "cycleSearchTruncated", True, checked))
+        return {"facts": facts, "summary": f"no cycle through {account} within {hops} hops and {window}h"
+                                           + (" (search capped)" if truncated else "")}
     shortest = min(found, key=lambda route: (len(route), _time(route[-1]) - _time(route[0])))
     seconds = int((_time(shortest[-1]) - _time(shortest[0])).total_seconds())
     all_ids = [edge["txId"] for route in found for edge in route]
@@ -223,11 +277,11 @@ def _cycles(call_id, edges, account, arguments, end):
              _fact(call_id, "shortestCycleSeconds", seconds, shortest_ids)]
     if truncated:
         facts.append(_fact(call_id, "cycleSearchTruncated", True, all_ids))
-    return {"facts": facts, "summary": f"{len(found)} cycles back to {account}; shortest {len(shortest)} hops in "
+    return {"facts": facts, "summary": f"{len(found)} cycles through {account}; shortest {len(shortest)} hops in "
                                        f"{seconds}s" + (" (search capped)" if truncated else "")}
 
 
-def _profile(call_id, edges, account):
+def _profile(call_id, edges, account, focus):
     profile = profile_account(edges, account, call_id, ["investigated"])
     facts = []
     for row in profile_facts(profile):
@@ -235,6 +289,12 @@ def _profile(call_id, edges, account):
                       "source": NODE})
     kinds = [hint["kind"] for hint in pattern_hints([profile], [], PROFILE_CONFIG)]
     facts.append(_fact(call_id, "hints", ",".join(kinds) or "none", profile["allTxIds"]))
+    if account not in focus:
+        # Which side of the alert this counterparty is on; zero counts cite what was checked.
+        sent, received = alert_links(edges, focus)
+        facts += [_fact(call_id, "alertLink.sentToAlert", len(sent[account]), sent[account] or profile["allTxIds"]),
+                  _fact(call_id, "alertLink.receivedFromAlert", len(received[account]),
+                        received[account] or profile["allTxIds"])]
     flow = profile["flow"]
     return {"facts": facts, "summary": f"profile of {account}: {flow['inCount']} in from {flow['inCounterparties']} "
                                        f"accounts, {flow['outCount']} out to {flow['outCounterparties']}; hints: "

@@ -2,8 +2,10 @@
 
 Four PPT categories: flow (in/out counterparties and totals), timing (bursts,
 time from deposit to withdrawal), amounts (repeats, just below a reporting
-threshold, in/out ratio) and similarity. The first three become citable
-evidence; pattern hints only say where to look; similarity only routes.
+threshold, in/out ratio) and similarity, plus cash transactions (how many, and
+how many with one counterparty). Flow, timing, amounts and cash become citable
+evidence; pattern hints only say where to look; similarity only routes. Cash
+adds no hint, so the gate reads the same facts as before.
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ RATIO = Decimal("0.0001")
 
 # Untuned defaults. Hint cut-offs are to be calibrated on the validation split.
 PROFILE_CONFIG = {
-    "version": "profile-v1",
+    "version": "profile-v3",
     "burstWindowMinutes": 60,
     "quickForwardMinutes": 60,
     "forwardWindowMinutes": 180,
@@ -29,6 +31,8 @@ PROFILE_CONFIG = {
     "similarAmountTolerance": "0.05",
     "reportingThresholds": {"US Dollar": "10000"},
     "belowThresholdBand": "0.10",
+    # paymentFormat values that are cash: the transaction data's "Cash" and the demo signal's "Cash Deposit".
+    "cashPaymentFormats": ["Cash", "Cash Deposit"],
     "hints": {"minCounterparties": 3, "burstCount": 5, "similarAmountMin": 3,
               "similarAmountShare": "0.5", "justBelowCount": 2},
 }
@@ -50,8 +54,11 @@ def make_basic_profile(similarity_source=None, config=PROFILE_CONFIG, risk_sourc
     def basic_profile(state):
         context = state["alertContext"]
         edges = state["alert"]["graph"]["edges"]
-        profiles = [profile_account(edges, key, alias, roles, config)
-                    for alias, key, roles in focus_accounts(context)]
+        focus = focus_accounts(context)
+        profiles = [profile_account(edges, key, alias, roles, config) for alias, key, roles in focus]
+        alert = {key for _, key, _ in focus}
+        for profile in profiles:
+            profile["flow"].update(_outside(edges, profile["accountKey"], alert))
         evidence = [row for profile in profiles for row in profile_facts(profile)]
         hint_rows = pattern_hints(profiles, context["findings"], config)
         routing = (similarity_source.score(profiles, context) if similarity_source is not None
@@ -92,6 +99,10 @@ def profile_account(edges, account, alias, roles, config=PROFILE_CONFIG):
     below_ids = _just_below(rows, config)
     fastest, fastest_ids = _fastest_forward(incoming, outgoing)
     group = set(group_ids)
+    cash_formats = set(config["cashPaymentFormats"])
+    cash_in = [row for row in incoming if row["format"] in cash_formats]
+    cash_out = [row for row in outgoing if row["format"] in cash_formats]
+    cash_group = _same_counterparty(cash_in, cash_out)
     return {
         "alias": alias, "accountKey": account, "roles": roles, "allTxIds": all_ids,
         "flow": {"inCount": len(incoming), "outCount": len(outgoing),
@@ -116,13 +127,21 @@ def profile_account(edges, account, alias, roles, config=PROFILE_CONFIG):
                     "similarAmountShare": str((Decimal(len(group_ids)) / len(rows)).quantize(RATIO)) if rows else "0",
                     "justBelowThresholdCount": len(below_ids), "justBelowTxIds": below_ids,
                     "thresholdCurrencies": sorted(config["reportingThresholds"])},
+        # The data says how money moved (paymentFormat), not why: cash is a fact to weigh, not a finding.
+        "cash": {"inCount": len(cash_in), "outCount": len(cash_out),
+                 "inTotals": _totals(cash_in), "outTotals": _totals(cash_out),
+                 "inTxIds": [row["txId"] for row in cash_in], "outTxIds": [row["txId"] for row in cash_out],
+                 "largestSameCounterpartyGroup": len(cash_group),
+                 "sameCounterpartyTxIds": [row["txId"] for row in cash_group],
+                 "sameCounterpartySpanSeconds": (int((cash_group[-1]["time"] - cash_group[0]["time"]).total_seconds())
+                                                 if len(cash_group) >= 2 else None)},
     }
 
 
 def profile_facts(profile):
     """Citable facts. Zero counts cite the transactions that were checked."""
     prefix, every = "profile." + profile["alias"], profile["allTxIds"]
-    flow, timing, forwarding, amounts = (profile[key] for key in ("flow", "timing", "forwarding", "amounts"))
+    flow, timing, forwarding, amounts, cash = (profile[key] for key in ("flow", "timing", "forwarding", "amounts", "cash"))
     rows = [(".flow.inCount", flow["inCount"], flow["inTxIds"] or every),
             (".flow.outCount", flow["outCount"], flow["outTxIds"] or every),
             (".flow.inCounterparties", flow["inCounterparties"], flow["inTxIds"] or every),
@@ -142,13 +161,27 @@ def profile_facts(profile):
               amounts["similarAmountTxIds"] or every),
              (".amounts.justBelowThresholdCount", amounts["justBelowThresholdCount"],
               amounts["justBelowTxIds"] or every)]
+    rows += [(".cash.inCount", cash["inCount"], cash["inTxIds"] or every),
+             (".cash.outCount", cash["outCount"], cash["outTxIds"] or every),
+             (".cash.largestSameCounterpartyGroup", cash["largestSameCounterpartyGroup"],
+              cash["sameCounterpartyTxIds"] or every)]
+    rows += [(f".cash.inTotal.{currency}", total, cash["inTxIds"]) for currency, total in cash["inTotals"].items()]
+    rows += [(f".cash.outTotal.{currency}", total, cash["outTxIds"]) for currency, total in cash["outTotals"].items()]
+    if cash["sameCounterpartySpanSeconds"] is not None:
+        rows.append((".cash.sameCounterpartySpanSeconds", cash["sameCounterpartySpanSeconds"],
+                     cash["sameCounterpartyTxIds"]))
     if forwarding["fastestForwardSeconds"] is not None:
         rows.append((".forwarding.fastestForwardSeconds", forwarding["fastestForwardSeconds"],
                      forwarding["fastestForwardTxIds"]))
+    # Whether a pass-through window exists at all, so "none found" can be cited too.
+    rows.append((".forwarding.passThroughFound", forwarding["passThrough"] is not None,
+                 forwarding["passThrough"]["txIds"] if forwarding["passThrough"] else every))
     if forwarding["passThrough"]:
         window = forwarding["passThrough"]
         rows += [(".forwarding.passThroughRatio", window["ratio"], window["txIds"]),
                  (".forwarding.passThroughDelaySeconds", window["delaySeconds"], window["txIds"])]
+    if "outsideCounterparties" in flow:
+        rows.append((".flow.outsideCounterparties", flow["outsideCounterparties"], flow["outsideTxIds"] or every))
     return [{"factId": prefix + suffix, "value": value, "evidenceTxIds": list(ids), "source": NODE}
             for suffix, value, ids in rows if ids]
 
@@ -184,6 +217,16 @@ def pattern_hints(profiles, findings, config=PROFILE_CONFIG):
             for number, (kind, alias, fact_ids) in enumerate(found, 1)]
 
 
+def _outside(edges, account, alert):
+    """Counterparties of an alert account that are not themselves alert accounts: zero means the alert's
+    accounts only trade with each other in the window, so there is no other counterparty to look at."""
+    rows = [edge for edge in edges if account in (edge["fromAccountKey"], edge["toAccountKey"])
+            and edge["fromAccountKey"] != edge["toAccountKey"]]
+    others = [edge for edge in rows if ({edge["fromAccountKey"], edge["toAccountKey"]} - {account}) - alert]
+    keys = {key for edge in others for key in (edge["fromAccountKey"], edge["toAccountKey"])} - {account}
+    return {"outsideCounterparties": len(keys), "outsideTxIds": [edge["txId"] for edge in others]}
+
+
 def _rows(edges, account):
     incoming, outgoing, self_transfers = [], [], 0
     for edge in edges:
@@ -200,7 +243,7 @@ def _rows(edges, account):
 def _row(edge, amount_key, currency_key, counterparty_key):
     return {"txId": edge["txId"], "time": datetime.fromisoformat(edge["timestamp"]),
             "amount": Decimal(str(edge[amount_key])), "currency": edge[currency_key],
-            "counterparty": edge[counterparty_key]}
+            "counterparty": edge[counterparty_key], "format": edge["paymentFormat"]}
 
 
 def _iso(value):
@@ -241,6 +284,18 @@ def _burst(rows, window):
         if end - start > best:
             best, best_ids = end - start, [row["txId"] for row in rows[start:end]]
     return best, best_ids
+
+
+def _same_counterparty(incoming, outgoing):
+    """The most cash transactions with one counterparty in one direction, in time order.
+    Ties go to the group that started first, then to the counterparty key."""
+    groups = defaultdict(list)
+    for direction, rows in (("in", incoming), ("out", outgoing)):
+        for row in rows:
+            groups[(direction, row["counterparty"])].append(row)
+    if not groups:
+        return []
+    return min(groups.values(), key=lambda rows: (-len(rows), rows[0]["time"], rows[0]["counterparty"], rows[0]["txId"]))
 
 
 def _similar_amount_group(rows, tolerance):

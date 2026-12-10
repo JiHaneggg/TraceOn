@@ -4,7 +4,8 @@ One structured-output request to the OpenAI Responses API, with:
 - error classes: configuration, auth, quota and request errors are not retried;
   transient errors (network, timeout, truncated body, 408/409/429/5xx) get bounded
   retries with exponential backoff and Retry-After; output-format or validation
-  errors get one retry; refusals are not retried;
+  errors get one retry, told the public error code (and the caller's hint for it);
+  refusals are not retried;
 - the alert's limits: remaining LLM calls and an absolute deadline;
 - no exception reaches the caller, and results never contain the API key or
   provider error messages (only whitelisted error codes);
@@ -37,6 +38,10 @@ PUBLIC_ERROR_CODES = QUOTA_CODES | {"invalid_api_key", "invalid_json_schema", "m
                                     "rate_limit_exceeded", "unsupported_parameter", "unsupported_value",
                                     "context_length_exceeded", "server_error"}
 INCOMPLETE_REASONS = {"max_output_tokens", "content_filter"}
+# Added once to the same input when an answer failed the format or the caller's checks. Only fixed
+# public codes and the caller's fixed hints go in, never the rejected answer or provider text.
+RETRY_NOTE = ("직전 응답이 코드 검사에서 거부됐다(코드: {code}). 같은 입력에 다시 답한다. {hint}"
+              "규칙을 지킬 근거가 없으면 근거를 지어내지 말고, 지시문이 허용하는 가장 보수적인 답을 고른다.")
 
 
 class LLMOutputError(ValueError):
@@ -90,8 +95,11 @@ class LLMClient:
         return f"LLMClient(model={self.model!r}, configured={bool(self._key and self.model)})"
 
     def call(self, *, name, instructions, payload, schema, max_calls, deadline=None, validate=None,
-             reasoning_effort=None):
-        """Return a result dict with status "ok" (validated output) or "held"; never raises."""
+             reasoning_effort=None, retry_hints=None):
+        """Return a result dict with status "ok" (validated output) or "held"; never raises.
+
+        retry_hints: {validator code: one fixed sentence} added to the retry after that code.
+        """
         attempts, started = [], time.perf_counter()
 
         def finish(status, reason, error_class=None, output=None, response_id=None):
@@ -140,6 +148,10 @@ class LLMClient:
             if attempt.kind == "output":
                 if format_left:
                     format_left -= 1
+                    data = _with_retry_note(body, attempt.code, retry_hints)
+                    if len(data) > MAX_REQUEST_BYTES:
+                        return finish("held", "llm_input_too_large", "request")
+                    attempts[-1]["retryNote"] = True
                     continue
                 return finish("held", attempt.code, "output")
             # transient
@@ -208,6 +220,13 @@ class LLMClient:
             except (ValueError, KeyError, TypeError):
                 return _Attempt("output", "llm_output_rejected", **found)
         return _Attempt("ok", "llm_ok", output=output, **found)
+
+
+def _with_retry_note(body, code, hints):
+    hint = (hints or {}).get(code.partition(":")[2]) or ""
+    note = RETRY_NOTE.format(code=code, hint=hint + " " if hint else "")
+    return json.dumps({**body, "input": body["input"] + [{"role": "developer", "content": note}]},
+                      ensure_ascii=False).encode("utf-8")
 
 
 def _http_error(error):

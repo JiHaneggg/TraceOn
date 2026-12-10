@@ -176,6 +176,24 @@ class OutputRetryTests(unittest.TestCase):
         ok = Harness(completed({"answer": "A"}), completed({"answer": "B"})).call(validate=validate)
         self.assertEqual(ok["status"], "ok")
 
+    def test_the_retry_is_told_the_code_and_the_callers_hint_and_nothing_else(self):
+        def validate(output):
+            if output["answer"] != "B":
+                raise LLMOutputError("unknown_evidence_id")
+        harness = Harness(completed({"answer": "A"}), completed({"answer": "B"}))
+        result = harness.call(validate=validate, retry_hints={"unknown_evidence_id": "입력에 있는 ID만 인용한다."})
+        first, second = (json.loads(row["request"].data)["input"] for row in harness.script.requests)
+        self.assertEqual(second[:-1], first)   # same input, one note added
+        note = second[-1]
+        self.assertEqual(note["role"], "developer")
+        self.assertIn("llm_output_rejected:unknown_evidence_id", note["content"])
+        self.assertIn("입력에 있는 ID만 인용한다.", note["content"])
+        self.assertNotIn('"A"', note["content"])   # the rejected answer is not echoed back
+        self.assertEqual([row.get("retryNote") for row in result["attempts"]], [True, None])
+        plain = Harness(completed(None, text="{broken"), completed({"answer": "B"}))
+        plain.call()
+        self.assertIn("llm_output_not_json", json.loads(plain.script.requests[1]["request"].data)["input"][-1]["content"])
+
     def test_incomplete_response_and_failed_attempt_usage_are_counted(self):
         incomplete = json.dumps({"id": "r1", "status": "incomplete",
                                  "incomplete_details": {"reason": "max_output_tokens"},

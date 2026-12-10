@@ -88,7 +88,13 @@ def evaluate_case(graph_runner, case, alert):
         "reviewRiskScore": state["profile"]["riskScore"].get("score"),
         "checklistSuspiciousCount": (sum(row["status"] == "suspicious" for row in checklist) if checklist else None),
         "validatedDraft": state.get("verification", {}).get("valid") is True,
-        "judgeStatus": judge.get("status"), "latencyMs": round((perf_counter() - started) * 1000),
+        "validatedSection": state.get("sectionVerification", {}).get("valid") is True,
+        "hasReviewPacket": "reviewPacket" in state,
+        "judgeStatus": judge.get("status"),
+        # Draft and investigation items apart: the draft part stays comparable with earlier runs.
+        "judgeParts": {name: part["status"] for name, part in judge.get("parts", {}).items()},
+        "judgeItems": {item["itemId"]: item["verdict"] for item in judge.get("items", [])},
+        "latencyMs": round((perf_counter() - started) * 1000),
     }
 
 
@@ -138,10 +144,11 @@ def main(client_override=None):
     client = (client_override or LLMClient()) if live else None
     service = Path(__file__).resolve().parent
     implementation = {name: sha256_file(service / name) for name in (
-        "alert_rules.py", "basic_profile.py", "evaluate_investigation.py", "evidence_check.py", "graph_tools.py", "investigation_graph.py",
-        "investigation_steps.py", "investigator.py", "llm_client.py", "risk_score.py",
+        "alert_context.py", "alert_rules.py", "basic_profile.py", "evaluate_investigation.py", "evidence_check.py",
+        "evidence_replay.py", "graph_tools.py", "investigation_graph.py", "investigation_section.py", "investigation_steps.py",
+        "investigator.py", "judge_evidence.py", "llm_client.py", "review_packet.py", "review_signals.py", "risk_score.py",
     )}
-    stamp = {"suite": "traceon-investigation-evaluation-v2", "mode": args.mode,
+    stamp = {"suite": "traceon-investigation-evaluation-v3", "mode": args.mode,
              "packetSha256": packet["packetSha256"], "model": client.model if live else None,
              "corpusSha256": tools.index.corpus_hash if live else None,
              "implementationSha256": digest(canonical(implementation)),
@@ -211,7 +218,11 @@ def main(client_override=None):
                   "holdCounts": dict(Counter(row["holdCategory"] for row in rows if row["holdCategory"])),
                   "holdReasons": dict(Counter(row["holdReason"] for row in rows if row["holdReason"])),
                   "validatedDrafts": sum(row["validatedDraft"] for row in rows),
+                  "validatedSections": sum(row["validatedSection"] for row in rows),
+                  "reviewPackets": sum(row["hasReviewPacket"] for row in rows),
                   "judgeOutcomes": dict(Counter(row["judgeStatus"] for row in rows if row["judgeStatus"])),
+                  "judgePartOutcomes": {part: dict(Counter(row["judgeParts"][part] for row in rows if part in row["judgeParts"]))
+                                        for part in ("draft", "investigation")},
                   "modelCalls": sum(row["modelCalls"] for row in rows) + progress["interruptedCalls"],
                   "interruptedCalls": progress["interruptedCalls"],
                   "inputTokens": sum(row["inputTokens"] for row in rows), "outputTokens": sum(row["outputTokens"] for row in rows),
