@@ -3,7 +3,7 @@ import {accountParts,accountShort,accountActivity,amountText,decimalText,timeTex
 import {buildFlow,displayedFindings,primaryFinding,sourceSeconds} from './flow.mjs';
 import {ReviewPanel} from './review.mjs';
 import {assertExpandedPayload,expandableAccounts} from './expansion-format.mjs';
-import {HistoryPanel} from './history.mjs';
+import {HistoryPanel,readHistory} from './history.mjs';
 import {PacketPanel} from './packet.mjs';
 import {assertArchive,archiveNotice} from './history-format.mjs';
 import {assertGraphPayload} from './contract.mjs';
@@ -37,9 +37,8 @@ function renderCases(){
   if(!items.length){list.append(element('div','empty-note','일치하는 시연 거래가 없습니다.'));return;}
   for(const row of items){
     const button=element('button','case-item'+(row.txId===state.selectedId?' selected':''));button.dataset.txId=row.txId;button.setAttribute('aria-pressed',String(row.txId===state.selectedId));
-    const top=element('span','case-top');top.append(element('span','case-number',`CASE ${String(state.cases.indexOf(row)+1).padStart(2,'0')}`),element('span','case-state',row.txId===state.selectedId?'분석 대상':'↗'));
-    button.append(top,element('strong','case-id',row.txId),element('span','case-date',timeText(row.timestamp)),
-      element('span','case-money',amountText(row.amountPaid,row.paymentCurrency)),element('span','case-route',`${accountShort(row.fromAccountKey)} → ${accountShort(row.toAccountKey)}`));
+    button.append(element('strong','case-id',row.txId),element('span','case-money',amountText(row.amountPaid,row.paymentCurrency)),
+      element('span','case-date',timeText(row.timestamp)),element('span','case-route',`${accountShort(row.fromAccountKey)} → ${accountShort(row.toAccountKey)}`));
     button.addEventListener('click',()=>loadTransaction(row.txId));list.append(button);
   }
 }
@@ -150,7 +149,7 @@ async function openHistory(id){
   state.controller?.abort();state.controller=new AbortController();const request=++state.request;
   resetDetails();overlay('저장 당시 분석을 불러옵니다','현재 DB나 규정을 새로 조회하지 않습니다.',false,{wait:true});
   try{
-    const result=assertArchive(await api('/api/history/open?'+new URLSearchParams({historyId:id}),state.controller.signal));
+    const result=assertArchive(await readHistory('/api/history/open?'+new URLSearchParams({historyId:id}),state.controller.signal));
     if(request!==state.request)return;
     const p=assertGraphPayload(result.payload);state.payload=p;state.selectedId=p.graph.targetTxId;
     const index=result.review?.focus.findingIndex;state.finding=Number.isInteger(index)?p.ruleResult.findings[index]:primaryFinding(p);state.flow=buildFlow(p,state.finding);state.mode='evidence';
@@ -318,7 +317,7 @@ function renderFindings(){
     if(finding.facts.counterpartyCount!==undefined)info.append(element('span','',`상대 계좌 ${finding.facts.counterpartyCount}개`));
     if(finding.facts.hops!==undefined)info.append(element('span','',`${finding.facts.hops}단계 경로`));
     const ids=element('div','finding-ids');for(const id of finding.evidenceTxIds){const button=element('button','',id);button.addEventListener('click',()=>selectItem('transaction',id));ids.append(button);}
-    const actions=element('div','finding-actions');const view=element('button','finding-view','이 경로 보기 ↗');view.addEventListener('click',()=>{setMode('evidence',finding);selectItem('transaction',state.flow.rows[0].txId,false);$('flow-summary').scrollIntoView({behavior:'smooth',block:'start'});});
+    const actions=element('div','finding-actions');const view=element('button','finding-view','이 경로 보기 ↗');view.addEventListener('click',()=>{setMode('evidence',finding);selectItem('transaction',state.flow.rows[0].txId,false);$('graph-card').scrollIntoView({behavior:'smooth',block:'start'});});
     actions.append(element('span','section-kicker',finding.ruleId),view);card.append(top,detail,info,ids,actions);list.append(card);
   }
 }
@@ -326,26 +325,18 @@ function renderFindings(){
 function changeTab(name){const transactions=name==='transactions';$('transactions-tab').setAttribute('aria-selected',String(transactions));$('findings-tab').setAttribute('aria-selected',String(!transactions));$('transactions-tab').classList.toggle('active',transactions);$('findings-tab').classList.toggle('active',!transactions);$('transactions-panel').hidden=!transactions;$('findings-panel').hidden=transactions;}
 
 async function initialize(){
-  const banner=element('section','demo-banner');banner.id='demo-banner';banner.setAttribute('aria-label','시연 데이터와 연결 상태');
-  const label=element('strong','','예시 데이터');label.id='demo-mode-label';
-  const note=element('p','','기존 API 응답 구조를 사용하는 고정 합성 시연입니다. TX-000619283 · 이전 7일 · 2홉 · 69→72건. 실시간 DB·모델에 연결하지 않습니다.');note.id='demo-mode-note';
-  const start=element('button','button secondary','시연 처음부터');start.id='demo-start';banner.append(label,note,start);
-  const steps=element('ol','demo-steps');
-  for(const [number,text,target] of [['01','시연 거래 선택','target-id'],['02','그래프·원본 확인','flow-summary'],['03','초안·인용 확인','review-card'],['04','저장본 다시 열기','history-message']]){
-    const li=element('li'),button=element('button');button.append(element('b','',number),document.createTextNode(text));button.addEventListener('click',()=>$(target).scrollIntoView({behavior:'smooth',block:'center'}));li.append(button);steps.append(li);
-  }
-  document.querySelector('.workspace').prepend(banner,steps);
   const identity=element('div','identity-check');identity.id='identity-check';identity.hidden=true;const tx=element('strong');tx.id='identity-tx';const result=element('span');result.id='identity-result';identity.append(tx,result);document.querySelector('.metrics').after(identity);
   try{const response=await fetch('/_frontend/config');if(!response.ok)throw Error();Object.assign(runtime,await response.json());}
   catch{overlay('연결 설정을 읽지 못했습니다','프론트 실행 서버(npm start)가 켜져 있는지 확인해 주세요.',true,{actions:[{label:'화면 새로고침',primary:true,run:()=>location.reload()}]});return;}
-  if(!isFixture()){$('demo-mode-label').textContent='백엔드 API';$('demo-mode-note').textContent='연결된 API 응답으로 그래프·룰·초안을 조회합니다. 저장본은 당시 결과로 표시합니다.';}
-  document.querySelector('.live-dot').textContent=isFixture()?'예시 응답':'API 조회';
-  document.querySelector('.history-heading p').textContent=isFixture()?'이 PC에 시연 그래프·초안·인용 원문을 저장합니다. 프론트 서버 재시작 후에도 다시 열 수 있습니다.':'저장 당시 그래프·룰과 준비한 초안을 보관합니다.';
-  $('refresh').title='현재 조건으로 다시 조회';$('refresh').setAttribute('aria-label','현재 조건으로 다시 조회');
-  start.addEventListener('click',()=>{$('hops').value='2';$('days').value='7';$('only-evidence').checked=false;loadTransaction('TX-000619283');});
+  $('demo-start').addEventListener('click',()=>{
+    $('hops').value='2';$('days').value='7';$('only-evidence').checked=false;
+    $('case-search').value='';$('case-list').scrollTop=0;
+    loadTransaction('TX-000619283');
+  });
+  document.querySelector('a[href="#evaluation"]').addEventListener('click',()=>{$('evaluation').open=true;});
   try{graph=new RelationshipGraph($('graph'),selectItem,counts=>{$('visible-count').textContent=`표시 ${counts.accounts}계좌 · ${counts.transactions}거래`;});}
   catch(error){overlay('그래프를 표시할 수 없습니다',error.message,true);return;}
-  review=new ReviewPanel(txId=>{selectItem('transaction',txId);$('flow-summary').scrollIntoView({behavior:'smooth',block:'start'});},()=>loadTransaction(state.selectedId),()=>{packetPanel?.sync(state.payload,review?.result?.reviewId||null,!!state.payload?.history);historyPanel?.sync();});
+  review=new ReviewPanel(txId=>{selectItem('transaction',txId);$('graph-card').scrollIntoView({behavior:'smooth',block:'start'});},()=>loadTransaction(state.selectedId),()=>{packetPanel?.sync(state.payload,review?.result?.reviewId||null,!!state.payload?.history);historyPanel?.sync();});
   packetPanel=new PacketPanel(()=>historyPanel?.sync());
   historyPanel=new HistoryPanel(()=>{
     const packet=packetPanel.info();

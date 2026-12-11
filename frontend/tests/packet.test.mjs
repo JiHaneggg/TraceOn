@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assertArchive} from '../static/history-format.mjs';
-import {allowedForSave,assertPacketResponse,assertPacketView,decisionLabel,decisionOptions,expandedTransactions,investigationJudgeText,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from '../static/packet-format.mjs';
+import {allowedForSave,assertPacketResponse,assertPacketView,decisionLabel,decisionOptions,expandedTransactions,investigationJudgeText,judgeFailed,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from '../static/packet-format.mjs';
 
 const SHA='a'.repeat(64);
 // 백엔드 AgentPackets.view() 형식(docs/agent-packet-integration.md)을 따른 최소 묶음
@@ -44,6 +44,8 @@ test('linked approval needs both a verified Spring draft and packet permission',
   assert.deepEqual(allowedForSave(canApprove,true),['approved','revision_requested','rejected']);
   assert.deepEqual(allowedForSave(null,true),['approved','revision_requested','rejected']);
   assert.deepEqual(allowedForSave(view({link:{snapshotMatched:true,error:'packet_corpus_mismatch'}}),false),[]);
+  assert.deepEqual(allowedForSave(view({link:{snapshotMatched:true,error:'packet_corpus_mismatch'}}),true),['revision_requested','rejected'],'a snapshot with an unlinked packet cannot be approved without that packet');
+  assert.deepEqual(allowedForSave(view({allowedDecisions:['rejected']}),true),['rejected'],'every decision must be inside the packet list, even with a draft');
   assert.deepEqual(decisionOptions(v,false).map(row=>row.value),['revision_requested','rejected']);
   assert.equal(decisionLabel('rejected',false),'반려(조사 결과 기준)');
   assert.equal(decisionLabel('rejected',true),'초안 반려');
@@ -70,6 +72,18 @@ test('investigation judge is shown apart from the report judge and null means no
   assert.match(investigationJudgeText(view({investigationJudge:null,judgeRan:true})).note,/조사 항목 판정이 없습니다/);
   assert.equal(investigationJudgeText(view({investigationJudge:{status:'held',verificationScore:50}})).title,'조사 Judge · 근거 부족으로 보류');
   assert.equal(investigationJudgeText(view({investigationJudge:{status:'rejected',verificationScore:0}})).score,0);
+});
+
+test('a failed investigation Judge is not shown as "not run"',()=>{
+  const failed=view({investigationJudge:null,judgeRan:false,outcome:{status:'held',route:'human_review',reasonCodes:['llm_output_rejected:x']},
+    hold:{category:'model_failure',label:'모델 실패',node:'report_judge',reasonCode:'llm_output_rejected:x'}});
+  assert.equal(judgeFailed(failed),true);
+  const text=investigationJudgeText(failed);
+  assert.equal(text.title,'조사 Judge 실패');assert.equal(text.failed,true);assert.match(text.note,/모델 오류/);
+  assert.equal(outcomeText(failed),'보류 · 모델 실패 · 사람 검토 대기');
+  const other=view({investigationJudge:null,judgeRan:false,hold:{category:'model_failure',label:'모델 실패',node:'evidence_check'}});
+  assert.equal(investigationJudgeText(other).title,'조사 Judge 미실행');
+  assert.equal(judgeFailed(view()),false);
 });
 
 test('section lines are grouped by heading in order, unknown groups are kept, empty is fine',()=>{

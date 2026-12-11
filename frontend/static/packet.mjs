@@ -57,7 +57,7 @@ export class PacketPanel{
     if(this.loading&&!view){state.textContent='조사 묶음 확인 중';body.append(el('p','review-empty','이 조회에 연결된 조사 묶음을 찾고 있습니다…'));return;}
     if(this.error){state.textContent='조사 묶음 확인 필요';state.className='review-state unchecked';body.append(el('p','review-warning',this.error));return;}
     if(!view){state.textContent='조사 묶음 없음';body.append(el('p','review-empty',this.archive?'이 저장본에는 조사 묶음이 없습니다.':'이 조회에 연결된 조사 묶음이 없습니다. 에이전트 조사가 아직 없거나 다른 조회(계좌 추가 조회 전후)로 만들어졌을 수 있습니다.'));return;}
-    state.textContent=outcomeText(view);state.className='review-state '+(packetUsable(view)?'checked':'unchecked');
+    state.textContent=outcomeText(view);state.className='review-state '+(packetUsable(view)&&view.outcome?.status==='completed'?'checked':'unchecked');
     body.append(el('p','review-important','에이전트 조사 결과 · 검토를 돕는 자료이며 범죄 여부나 보고 의무를 확정하지 않습니다. 사람 검토가 필요하고 제출용 최종 STR이 아닙니다.'));
     for(const notice of packetNotices(view,{hasReview:this.hasReview,candidates:this.candidates}))body.append(el('p',notice.tone==='warn'?'review-warning':'packet-note',notice.text));
     this.renderJudge(view,body);this.renderSections(view,body);this.renderNotes(view,body);this.renderExpanded(view,body);
@@ -65,7 +65,7 @@ export class PacketPanel{
     body.append(identity);
   }
   renderJudge(view,body){
-    const judge=investigationJudgeText(view),box=el('section','review-missing packet-judge');
+    const judge=investigationJudgeText(view),box=el('section','review-missing packet-judge'+(judge.failed?' packet-judge-failed':''));
     box.append(el('h4','',judge.title));
     if(judge.score!=null)box.append(el('p','',`조사 항목 검증 점수 ${judge.score}점`));
     box.append(el('p','review-source-notice',judge.note));

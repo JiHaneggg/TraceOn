@@ -14,3 +14,6 @@
 .human-review-hint{grid-column:1/-1;margin:0;font-size:11px;line-height:1.7;color:#7a6a4f}
 .human-review-hint[hidden]{display:none}
 @media(max-width:760px){.packet-body{padding:14px}}
+
+.packet-judge-failed{border-color:#b4443a;background:#fbefed}
+.packet-judge-failed h4{color:#b4443a}

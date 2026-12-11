@@ -6,6 +6,18 @@ const $=id=>document.getElementById(id);
 function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;}
 const request=(path,body)=>apiFetch(path,{body});
 
+export async function readHistory(path, signal) {
+  for (const delay of [0, 400, 1000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    signal?.throwIfAborted();
+    try {
+      return await apiFetch(path, {signal});
+    } catch (error) {
+      if (error.status !== 429 || error.code !== 'history_busy' || delay === 1000) throw error;
+    }
+  }
+}
+
 export class HistoryPanel{
   constructor(current,onOpen){this.current=current;this.onOpen=onOpen;this.saving=false;this.loading=false;this.cursor=null;this.generation=0;
     $('history-save').addEventListener('click',()=>this.save());$('history-refresh').addEventListener('click',()=>this.reload());$('history-more').addEventListener('click',()=>this.reload(true));
@@ -57,7 +69,7 @@ export class HistoryPanel{
   async reload(append=false){
     if(append&&(!this.cursor||this.loading))return;
     const generation=++this.generation;this.loading=true;$('history-refresh').disabled=true;$('history-more').disabled=true;
-    try{const result=await request('/api/history'+(append?'?cursor='+encodeURIComponent(this.cursor):''));if(generation!==this.generation)return;
+    try{const result=await readHistory('/api/history'+(append?'?cursor='+encodeURIComponent(this.cursor):''));if(generation!==this.generation)return;
       const list=$('history-list');if(!append)list.replaceChildren();$('history-count').textContent=`${result.total} / ${result.maxEntries}`;
       for(const row of result.items){const button=el('button','history-item');button.type='button';button.append(el('strong','',row.targetTxId),el('span','',`${savedTime(row.savedAt)} · ${row.transactions}거래 · 룰 ${row.ruleScore}점`),el('small','',`${row.hasReview?'초안·원문 포함':row.agentPacketSha256?'그래프·룰 저장':'그래프·룰만 저장'}${row.agentPacketSha256?' · 조사 묶음 포함':''} · 추가 조회 ${row.additionalReadPages}회`));
         if(row.humanReview)button.append(el('small','',`사람 검토 · ${humanReviewLabel(row.humanReview.decision,row.hasReview)}`));
