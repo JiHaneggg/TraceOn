@@ -135,6 +135,8 @@ class Index:
         for row, counter in zip(self.chunks, self.tokens):
             if not scope_supported:
                 break
+            if scoped and row["chunkId"] not in scoped["allowedChunkIds"]:
+                continue
             if jurisdiction != "ALL" and row["jurisdiction"] != jurisdiction:
                 continue
             if required_kind and row["sourceKind"] != required_kind:

@@ -7,7 +7,7 @@
 | 순환 송금 | `TX-000619283` | 69 → 72건 | 순환 경로, 대상 거래 금액·시각, 인용 원문 |
 | 반복 현금 입금 | `TX-910000004` | 53 → 56건 | 보조 신호 4건, 대상 거래와 입금 3건, 인용 원문 |
 
-기존 IBM 합성 시연 1,902건과 반복 입금 고정 자료 75건을 사용한다. 계좌와 거래 ID가 겹치지 않는지 검사하고, 화면에 필요한 거래 필드만 적재한다. 기존 룰+ML 시연 점수는 같은 그래프 지문에만 연결된다. RAG 색인은 공개 문서 10개·근거 청크 61개이며, 이전 버전도 인용을 조회할 수 있도록 보존한다.
+기존 IBM 합성 시연 1,902건과 반복 입금 고정 자료 75건을 사용한다. 계좌와 거래 ID가 겹치지 않는지 검사하고, 화면에 필요한 거래 필드만 적재한다. 기존 룰+ML 시연 점수는 같은 그래프 지문에만 연결된다. 기본 RAG 색인 `5692f092…`은 공개 문서 11개·근거 청크 62개이며, 이전 색인 `6e0e01fd…`도 인용 조회용으로 보존한다. [새 질문 비교와 시연 기준](rag-release-check-20261211.md)
 
 ## 재현
 
@@ -17,6 +17,7 @@
 | --- | --- |
 | `data/rag` | 활성 색인, 지정한 두 색인 버전, 해당 공개 문서 원문 스냅샷 |
 | `artifacts/common-review-demo/dataset` | 합성 거래 1,977건, 시연 목록, 동결 점수 |
+| `data/agent-packets` | 기본 시연 색인에서 실행한 순환 송금·반복 입금의 조사 묶음 |
 
 ZIP을 받은 경우 이미 생성한 공통 시연본으로 Compose 시작 단계부터 실행한다. Compose의 별도 설정 파일이 공통 시연본을 Spring에 연결한다.
 
@@ -44,12 +45,16 @@ try {
     $env:NEO4J_PASSWORD = $traceOnPriorPassword
 }
 docker @traceOnDemo up -d --build --wait backend
-python -B scripts/verify-common-review-demo.py verify --dataset-dir artifacts/common-review-demo/dataset --base-url http://127.0.0.1:18087 --output artifacts/common-review-demo/api.json
+node frontend/server.mjs --port 4174 --api http://127.0.0.1:18087
 ```
 
-검증기가 전용 이력에 시연 기록을 저장한다. 그래프 거래 ID·금액·시각, 확장 전 초안 만료, 확장 후 초안의 그래프·RAG 버전, 원문 강조 위치를 검사한다. 이력을 다시 열어 저장 당시 거래와 인용을 대조하고, 반복 입금의 승인·수정 요청·반려 기록을 확인한다.
+브라우저에서 순환 송금은 계좌 추가 조회 후 인용 원문을 열고 검증된 초안 승인과 복원을 확인한다. 반복 입금은 시간순 근거 4건과 초안 없는 수정 요청·판단 보류의 저장 및 복원을 확인한다.
 
-화면에서는 각 대상 거래를 선택하고 **추가 조회 → 근거·초안 준비 → 수치·거래 근거와 연결 근거·원문 → 이력 저장 → 다시 열기** 순서로 확인한다. 탐지 성능 평가 결과와 실제 Judge 결과는 각 평가 기록에서 확인한다. [반복 입금 실제 Judge 검증](repeat-cash-review-demo.md)
+그래프·룰·RAG API만 확인할 때는 조사 묶음을 배치하기 전 검증용 환경에서 아래 명령을 실행한다. 이 명령은 조사 묶음 연결 전에 정의한 사람 검토 시나리오를 시험하고 전용 이력에 저장한다.
+
+```powershell
+python -B scripts/verify-common-review-demo.py verify --dataset-dir artifacts/common-review-demo/dataset --base-url http://127.0.0.1:18087 --output artifacts/common-review-demo/api.json
+```
 
 ## 담당별 연동 확인
 
