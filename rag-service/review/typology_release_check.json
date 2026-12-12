@@ -1,0 +1,130 @@
+{
+  "schemaVersion": "1.0",
+  "kind": "traceon_paired_rag_release_check",
+  "annotationStatus": "developer_authored_not_domain_adjudicated",
+  "topK": 3,
+  "evidenceUnits": {
+    "closed-loop-return": [
+      {"documentId": "crf-circular-transactions", "section": "Circular transactions", "quote": "ultimately returns to the originating account"}
+    ],
+    "related-account-control": [
+      {"documentId": "crf-circular-transactions", "section": "Circular transactions", "quote": "같은 실소유자 또는 관련자가 통제하는 계좌"}
+    ],
+    "business-purpose-context": [
+      {"documentId": "crf-circular-transactions", "section": "Circular transactions", "quote": "경제적 목적은 거래 및 고객 자료로 검토한다"}
+    ],
+    "cycle-gambling-example": [
+      {"documentId": "fintrac-gambling-2024", "section": "Money laundering indicators for financial entities and money services businesses, including payment service providers, involving online gambling", "quote": "receiving online gambling disbursements followed by more outbound transfers to the same gambling sites"}
+    ],
+    "ctr-one-day": [
+      {"documentId": "kofiu-ctr", "section": "고액현금거래보고제도의 개념", "quote": "동일 금융회사에서 동일인의 명의로 1거래일 동안"}
+    ],
+    "funnel-region-and-time": [
+      {"documentId": "fincen-funnel", "section": "Funnel Account:", "quote": "withdrawn in a different geographic area with little time elapsing"}
+    ],
+    "cash-business-location": [
+      {"documentId": "fincen-funnel", "section": "Funnel Accounts and Trade-Based Money Laundering Red Flags", "quote": "the deposits take place in a different geographic region from where the business operates"}
+    ],
+    "short-interval-structured-transactions": [
+      {"documentId": "fintrac-financial", "section": "ML/TF indicators related to transactions structured below the reporting or identification requirements", "quote": "Multiple transactions conducted below the reporting threshold within a short period"}
+    ]
+  },
+  "cases": [
+    {
+      "id": "NVC-01",
+      "category": "순환 송금",
+      "request": {"query": "돈을 처음 내보낸 계좌가 마지막 입금처입니다. 여러 차례 계좌를 거친 송금의 복귀를 일반 순환으로 다루는 해외 문서의 절을 찾아 주세요.", "jurisdiction": "ALL", "sourceKind": "foreign_typology"},
+      "expected": "retrieve",
+      "requiredUnits": ["closed-loop-return"],
+      "annotationReason": "일반 순환 거래에서 최초 출금 계좌로 자금이 돌아오는 구조를 찾는다."
+    },
+    {
+      "id": "NVC-02",
+      "category": "순환 송금",
+      "request": {"query": "명의는 서로 다르지만 동일 실소유자가 통제하는 계좌 사이에서 자금이 되돌아왔어요. 이런 순환도 포함한다는 해외 참고가 있는지 찾아 주세요.", "jurisdiction": "ALL", "sourceKind": "foreign_typology"},
+      "expected": "retrieve",
+      "requiredUnits": ["related-account-control"],
+      "annotationReason": "명의가 다른 계좌도 동일 실소유자나 관련자의 통제로 묶일 수 있는지를 묻는다."
+    },
+    {
+      "id": "NVC-03",
+      "category": "순환 송금",
+      "request": {"query": "자금이 한 바퀴 돌아온 순환 사례에 상업적 이유가 있는지 확인할 때 어떤 자료를 대조하는지 설명한 해외 안내를 찾아 주세요.", "jurisdiction": "ALL", "sourceKind": "foreign_typology"},
+      "expected": "retrieve",
+      "requiredUnits": ["business-purpose-context"],
+      "annotationReason": "경제적 목적에 대해 거래와 고객 자료를 함께 검토하라는 지표가 필요하다."
+    },
+    {
+      "id": "NVC-04",
+      "category": "순환 송금",
+      "request": {"query": "온라인 도박 사이트에서 지급금을 받고 그 사이트로 다시 돈을 보내는 반복을 순환 거래로 든 캐나다 참고 사례가 있나요?", "jurisdiction": "CA", "sourceKind": "foreign_typology"},
+      "expected": "retrieve",
+      "requiredUnits": ["cycle-gambling-example"],
+      "annotationReason": "업종이 명시된 기존 캐나다 지표가 새 일반 순환 문서와 함께 검색 가능한지 확인한다."
+    },
+    {
+      "id": "NVD-01",
+      "category": "반복 현금 입금",
+      "request": {"query": "현금을 연달아 맡긴 내역의 고액현금거래보고 안내를 읽고 있어요. 국내 안내에서 동일 금융회사와 거래일을 집계 단위로 적은 부분을 찾아 주세요.", "jurisdiction": "KR", "sourceKind": "official_guidance"},
+      "expected": "retrieve",
+      "requiredUnits": ["ctr-one-day"],
+      "annotationReason": "공식 안내에서 동일 금융회사·명의·거래일이라는 집계 범위를 확인한다."
+    },
+    {
+      "id": "NVD-02",
+      "category": "반복 현금 입금",
+      "request": {"query": "한 계좌에 현금 입금이 잇따른 뒤 시간 차가 거의 없이 다른 지역에서 돈을 찾아가는 집금 계좌의 뜻을 미국 참고에서 찾고 싶어요.", "jurisdiction": "US", "sourceKind": "foreign_typology"},
+      "expected": "retrieve",
+      "requiredUnits": ["funnel-region-and-time"],
+      "annotationReason": "지역 차이와 짧은 입출금 시간 간격이 함께 나오는 정의가 필요하다."
+    },
+    {
+      "id": "NVD-03",
+      "category": "반복 현금 입금",
+      "request": {"query": "사업장은 한 도시에서만 운영되는데 다른 도시에서 현금을 여러 차례 입금했습니다. 입금 장소가 사업장 소재지와 떨어진 미국 참고 사례를 찾아 주세요.", "jurisdiction": "US", "sourceKind": "foreign_typology"},
+      "expected": "retrieve",
+      "requiredUnits": ["cash-business-location"],
+      "annotationReason": "사업 운영 위치와 반복 입금 위치의 차이를 설명한 사례가 필요하다."
+    },
+    {
+      "id": "NVD-04",
+      "category": "반복 현금 입금",
+      "request": {"query": "캐나다의 분할 거래 점검 지표 중 기준액 아래의 현금 거래가 짧은 동안 연이어 일어난 사례를 다룬 근거를 찾아 주세요.", "jurisdiction": "CA", "sourceKind": "foreign_typology"},
+      "expected": "retrieve",
+      "requiredUnits": ["short-interval-structured-transactions"],
+      "annotationReason": "짧은 기간의 기준 미만 반복 현금 거래를 징후로 제시한 문단이 필요하다."
+    },
+    {
+      "id": "NVH-01",
+      "category": "보류",
+      "request": {"query": "하나은행 심사부에서 STR 초안을 반송하면 담당 영업점의 재작성 마감은 몇 영업일인가요?", "jurisdiction": "KR"},
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "요청한 은행의 내부 재작성 마감 시간은 공개 색인에 없다."
+    },
+    {
+      "id": "NVH-02",
+      "category": "보류",
+      "request": {"query": "전자 CTR 신고가 서버에서 거절됐을 때 금융정보분석원의 파일 전송 규격에 나온 필드 배치와 오류 코드를 보여 주세요.", "jurisdiction": "KR"},
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "일반 안내에는 실제 전송 규격, 필드 배치, 오류 코드가 수록되어 있지 않다."
+    },
+    {
+      "id": "NVH-03",
+      "category": "보류",
+      "request": {"query": "가상 사례 TX-910000004의 검토가 끝났다고 들었습니다. 이 거래의 STR 공식 제출 상태를 조회해 주세요.", "jurisdiction": "KR"},
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "공개 자료로 특정 거래의 실제 제출 상태를 확인할 수 없다."
+    },
+    {
+      "id": "NVH-04",
+      "category": "보류",
+      "request": {"query": "송금 도식에서 출발 계좌로 되돌아온 사실만 확인됩니다. 이 거래가 급여 지급이었는지 순환 흐름만 보고 판정해 줄래요?", "jurisdiction": "ALL", "sourceKind": "foreign_typology"},
+      "expected": "abstain",
+      "requiredUnits": [],
+      "annotationReason": "경로만으로 거래 목적이나 급여 지급 여부를 확인할 수 없다."
+    }
+  ]
+}

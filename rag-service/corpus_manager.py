@@ -55,7 +55,7 @@ def validate_source(source):
         if not isinstance(source[key], str) or not 1 <= len(source[key].strip()) <= 500:
             raise ValueError("Invalid " + key)
     validate_url(source["url"])
-    if source["jurisdiction"] not in {"KR", "US", "CA"} or source["sourceKind"] not in {"law", "official_guidance", "foreign_typology", "bank_internal_policy"}:
+    if source["jurisdiction"] not in {"KR", "US", "CA", "LU"} or source["sourceKind"] not in {"law", "official_guidance", "foreign_typology", "bank_internal_policy"}:
         raise ValueError("Unsupported jurisdiction/sourceKind")
     for key in ("effectiveDate", "publishedDate", "modifiedDate", "validUntil"):
         value = source.get(key)

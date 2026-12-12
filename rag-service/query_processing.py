@@ -75,6 +75,24 @@ def domain_signals(query):
             signals["automotive_context"] = "automotive used car dealerships import export"
         if re.search(r"도박|카지노", query):
             signals["gambling_context"] = "online gambling casino sites"
+        general_cycle = re.search(
+            r"원점|되돌아|돌아오|돌아온|복귀|출발.{0,6}계좌|같은.{0,10}(?:사람|실소유자)|지배|통제"
+            r"|경제적\s*목적|순환.{0,12}(?:정의|개념|의미|뜻)",
+            query,
+        )
+        if general_cycle and not {"automotive_context", "gambling_context"}.intersection(signals):
+            signals["circular_funds"] = "circular transactions originating account closed loop"
+    cash_deposit = re.search(r"현금.{0,10}(?:입금|예치)|(?:입금|예치).{0,10}현금", query)
+    business_location = re.search(
+        r"사업장|사업.{0,12}(?:지역|소재지|하는\s*곳)|영업\s*(?:소재지|지역|하는\s*곳)|영업소",
+        query,
+    )
+    different_region = re.search(
+        r"(?:다른|떨어진|타)\s*(?:지역|도시|곳)|(?:지역|장소|소재지).{0,14}(?:다르|다른|떨어|어긋)",
+        query,
+    )
+    if cash_deposit and business_location and different_region:
+        signals["cash_deposit_business_region"] = "cash deposits geographic region business operates"
     return signals
 
 

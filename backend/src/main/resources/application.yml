@@ -37,3 +37,5 @@ traceon:
   rag-url: ${RAG_URL:http://127.0.0.1:8092}
   manifest: ${TRACEON_MANIFEST:../data/processed/HI-Small-MVP/manifest.json}
   history-db: ${TRACEON_HISTORY_DB:../data/history/spring-analysis.sqlite3}
+  # agent-service 조사 묶음(<파일 바이트 SHA-256>.json). 없으면 묶음 기능만 비활성.
+  agent-packets: ${TRACEON_AGENT_PACKETS:../data/agent-packets}

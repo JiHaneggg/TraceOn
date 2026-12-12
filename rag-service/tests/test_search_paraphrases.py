@@ -55,6 +55,12 @@ class SearchParaphrasesTest(unittest.TestCase):
         add('activity', 'Financial indicators', 'Change in account activity',
             'An inactive account begins to see financial activity such as deposits, wire transfers and withdrawals. '
             'Changes in account activity may require further assessment.', 'foreign_typology', 'CA')
+        add('cycle-guide', 'Circular transactions', 'Transfer paths and account control',
+            'Related parties may control multiple accounts. Transfers form a closed loop when funds return '
+            'to the originating account.', 'foreign_typology', 'LU')
+        add('out-of-region-cash', 'Business cash deposits', 'Deposit location',
+            'Several cash deposits take place in a geographic region far from where the business operates.',
+            'foreign_typology', 'US')
         cls.path = cls.root / 'index.json'
         build(cls.raw, cls.path, sources=sources)
         payload = json.loads(cls.path.read_bytes())
@@ -117,6 +123,27 @@ class SearchParaphrasesTest(unittest.TestCase):
                       '잠자던 계좌에서 다시 입금 활동이 시작되는 사례']:
             with self.subTest(query=query):
                 self.top(query, 'activity', jurisdiction='ALL', source_kind='foreign_typology')
+
+    def test_general_cycle_paraphrases_match_closed_loop_evidence(self):
+        for query in ['계좌 여럿을 거친 자금이 출발 계좌로 복귀하는 순환 송금의 뜻을 설명한 해외 자료',
+                      '계좌 명의는 달라도 같은 당사자가 통제하는 곳으로 되돌아가는 순환 거래 안내']:
+            with self.subTest(query=query):
+                self.top(query, 'cycle-guide', jurisdiction='ALL', source_kind='foreign_typology')
+                self.assertFalse(self.index.search(query, jurisdiction='CA', source_kind='foreign_typology')['hits'])
+        scoped = self.index.search(
+            '자금이 원점으로 돌아온 이 거래가 계약 대금 지급이었는지 순환 송금 경로만 보고 판정해 주세요',
+            jurisdiction='ALL', source_kind='foreign_typology',
+        )
+        self.assertEqual(scoped['status'], 'insufficient_scope')
+        self.assertFalse(scoped['hits'])
+
+    def test_cash_deposits_outside_business_region_match_english_evidence(self):
+        for query in ['사업 지역과 다른 도시에서 현금을 계속 예치한 계좌의 해외 검토 사례',
+                      '영업하는 곳과 떨어진 지역에서 현금 입금이 계속된 사업체의 참고 자료']:
+            with self.subTest(query=query):
+                result = self.top(query, 'out-of-region-cash', jurisdiction='US', source_kind='foreign_typology')
+                self.assertIn('where the business operates', result['hits'][0]['text'])
+                self.assertFalse(self.index.search(query, jurisdiction='CA', source_kind='foreign_typology')['hits'])
 
     def test_non_financial_single_words_do_not_trigger_retrieval(self):
         for query in ['팩스 기기 수리 견적', '게임 계정 비활성화 오류', '생업 관련 소설 작가 인터뷰']:

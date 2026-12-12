@@ -21,10 +21,10 @@
     "graphTransactions": [53, 56]
   },
   "rag": {
-    "activeCorpusSha256": "6e0e01fdfef6354eea48b60f5f1f91919a04c40a2c3ffc3e7867fc289d9e6a03",
-    "previousCorpusSha256": "b81778da0e40fe3d5ebca23c297a49a183084d1b645adfdefc55f5f7500a7997",
-    "activeDocuments": 10,
-    "activeChunks": 61
+    "activeCorpusSha256": "5692f0922d042db2ec787c3f89e64e72140e0650330458982382447e7059ce5e",
+    "previousCorpusSha256": "6e0e01fdfef6354eea48b60f5f1f91919a04c40a2c3ffc3e7867fc289d9e6a03",
+    "activeDocuments": 11,
+    "activeChunks": 62
   },
   "lookup": { "hops": 2, "windowDays": 7 }
 }

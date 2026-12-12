@@ -62,6 +62,38 @@ class QueryScopeTest(unittest.TestCase):
                       '금융회사가 내부 업무지침을 작성해야 한다는 법률 근거']:
             with self.subTest(query=query):self.allows(query)
 
+    def test_bank_specific_turnaround_requires_the_bank_policy(self):
+        self.abstains('신한은행 본점 심사에서 반려되면 영업점은 몇 영업일 이내에 보완하나요?',
+                      'internal_policy_unavailable')
+        self.allows('금융회사 영업점의 의심거래 보완과 법정 기한의 근거를 찾아 주세요')
+
+    def test_report_transfer_specification_requires_technical_sources(self):
+        self.abstains('STR 보고 파일의 송신 명세와 오류 코드를 찾아 주세요',
+                      'report_transfer_spec_unavailable')
+        self.allows('STR 보고 시 전산으로 기재하는 거래 정보는 무엇인가요?')
+
+        spec = {'documentId':'synthetic-transfer-spec', 'title':'STR 전송 명세',
+                'publisher':'합성 기술 자료', 'url':'https://kofiu.go.kr/transfer-fixture',
+                'jurisdiction':'KR', 'sourceKind':'official_guidance', 'effectiveDate':None,
+                'sections':[{'heading':'STR 전송 명세','end':'끝'}]}
+        raw = '<h3>STR 전송 명세</h3><p>오류 코드는 접수 실패 사유를 분류하는 항목이다.</p><h3>끝</h3>'.encode()
+        revision = self.manager.register(spec, raw)
+        self.manager.publish(spec['documentId'], revision['revisionId'], self.index.corpus_hash)
+        self.index = Index(self.path)
+        result = self.allows('STR 전송 명세와 오류 코드')
+        self.assertEqual([row['documentId'] for row in result['hits']], [spec['documentId']])
+
+    def test_case_approval_status_requires_transaction_review_records(self):
+        self.abstains('TX-123456의 STR 제출 승인 여부를 조회해 주세요', 'report_status_unavailable')
+        self.abstains('고객확인 안내로 이 거래의 STR 제출이 승인됐는지 알아봐 주세요',
+                      'report_status_unavailable')
+        self.allows('이 거래의 STR 승인 여부를 확인하는 데 필요한 자료를 설명해 주세요')
+
+    def test_case_purpose_requires_transaction_evidence(self):
+        self.abstains('순환 경로만 보고 이 거래가 실제로 계약 대금 지급이었는지 확인해 주세요',
+                      'transaction_purpose_unavailable', jurisdiction='ALL', source_kind='foreign_typology')
+        self.allows('이 거래의 송금 목적을 확인하는 데 필요한 서류를 설명해 주세요')
+
     def test_fatf_primary_source_is_not_substituted_by_other_material(self):
         self.abstains('FATF 권고 제10호 원문 고객확인 조항을 찾아줘','requested_publisher_unavailable')
         self.allows('FATF를 언급한 국내 안내를 찾아줘')

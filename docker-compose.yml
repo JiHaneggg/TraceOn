@@ -68,6 +68,7 @@ services:
       TRACEON_MANIFEST: /app/demo/manifest.json
       TRACEON_SCORE_FILE: /app/demo/demo-scores.json
       TRACEON_HISTORY_DB: /app/history/spring-analysis.sqlite3
+      TRACEON_AGENT_PACKETS: /app/agent-packets
       SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:/app/frontend/
       RULE_URL: http://rule:8091/v1/rules/score
       RAG_URL: http://rag:8092
@@ -78,6 +79,8 @@ services:
       - ./data/processed/HI-Small-MVP:/app/demo:ro
       - ./frontend/static:/app/frontend:ro
       - backend_history:/app/history
+      # agent-service가 쓴 조사 묶음. 읽기 전용 (docs/agent-packet-integration.md)
+      - ./data/agent-packets:/app/agent-packets:ro
     depends_on:
       neo4j:
         condition: service_healthy
