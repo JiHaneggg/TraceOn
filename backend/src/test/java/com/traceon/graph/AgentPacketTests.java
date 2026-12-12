@@ -44,7 +44,8 @@ class AgentPacketTests {
                 "outcome",obj("status","held","route","human_review","reasonCodes",List.of("no_suspicion_found")),
                 "investigation",obj("checklist",List.of(),"unverifiedModelNotes",List.of(obj("step",1,"rationale","모델 메모"))),
                 "investigationSection",obj("markdown","## 조사 결과\n\n의심 신호 없음"),
-                "judge",obj("parts",obj("investigation",obj("decisionStatus","passed"),"draft",obj("decisionStatus","rejected"))),
+                "judge",obj("parts",obj("investigation",obj("decisionStatus","passed"),
+                        "draft",obj("decisionStatus","held","verificationScore",50,"items",List.of(obj("reason","private model note"))))),
                 "report",null,"priority",obj("checklistSuspiciousCount",0),
                 "humanReviewRequired",true,"readyForSubmission",false,"allowedDecisions",allowed);
     }
@@ -55,13 +56,14 @@ class AgentPacketTests {
     String id(Map<String,Object> saved){return str(child(saved,"history"),"historyId");}
     Map<String,Object> decision(String value){return obj("decision",value,"note","검토 사유");}
 
-    @Test void findsLatestPacketOfThisSnapshotAndShowsOnlyTheInvestigationVerdict() throws Exception {
+    @Test void findsLatestPacketAndShowsBothVerdictsWithoutDraftDetails() throws Exception {
         write(packet("2026-12-01T00:00:00Z",NO_DRAFT));String newer=write(packet("2026-12-01T01:00:00Z",NO_DRAFT));
         var foreign=packet("2026-12-01T02:00:00Z",NO_DRAFT);child(foreign,"identity").put("graphSha256","0".repeat(64));write(foreign);
         Files.writeString(packetsDir.resolve("a".repeat(64)+".json"),"{}");
         var found=history().packetFor("snapshot-1",null);var view=child(found,"packet");
         assertEquals(2,found.get("candidates"));assertEquals(newer,view.get("packetSha256"));
         assertEquals("passed",child(view,"investigationJudge").get("decisionStatus"));
+        assertEquals(obj("status","held","verificationScore",50),child(view,"agentDraftJudge"));
         assertFalse(view.containsKey("report"));assertFalse((Boolean)view.get("modelNotesVerified"));
         assertFalse((Boolean)child(view,"link").get("corpusChecked"));
     }
@@ -124,10 +126,13 @@ class AgentPacketTests {
     @Test void olderPacketCannotApproveAfterAnInvestigationJudgeFailure() throws Exception {
         var body=packet("2026-12-01T00:00:00Z",List.of("approved","revision_requested","rejected"));
         body.put("hold",obj("node","report_judge","category","model_failure"));
+        body.put("judge",null);
         String sha=write(body);
         String reviewId=str(reviews.prepare("snapshot-1",0),"reviewId");var history=history();
         assertEquals("decision_not_allowed",assertThrows(ApiException.class,()->history.save("snapshot-1",reviewId,decision("approved"),sha)).code);
-        assertEquals(NO_DRAFT,child(history.packetFor("snapshot-1",reviewId),"packet").get("allowedDecisions"));
+        var view=child(history.packetFor("snapshot-1",reviewId),"packet");
+        assertEquals(NO_DRAFT,view.get("allowedDecisions"));
+        assertNull(view.get("agentDraftJudge"));
     }
 
     @Test void springVerifiedDraftAndPacketPermissionAllowApprovalAndRecordDifferentDrafts() throws Exception {

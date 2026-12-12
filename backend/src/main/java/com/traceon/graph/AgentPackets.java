@@ -153,18 +153,31 @@ public class AgentPackets {
         return judgeBlocked?allowed.stream().filter(value->!"approved".equals(value)).toList():allowed;
     }
 
-    /** What the screen shows. The agent's draft verdict (parts.draft) is left out on purpose. */
+    /** The agent's draft verdict is distinct from the Spring report Judge. */
     static Map<String,Object> view(Packet packet,Map<String,Object> link) {
         var body=packet.body();
         Object investigationJudge=null;
-        if(body.get("judge") instanceof Map<?,?> judge && judge.get("parts") instanceof Map<?,?> parts)investigationJudge=parts.get("investigation");
+        Map<String,Object> agentDraftJudge=null;
+        if(body.get("judge") instanceof Map<?,?> judge && judge.get("parts") instanceof Map<?,?> parts) {
+            investigationJudge=parts.get("investigation");
+            if(parts.get("draft") instanceof Map<?,?> draft)agentDraftJudge=draftVerdict(draft);
+        }
         return obj("packetSha256",packet.sha(),"createdAt",body.get("createdAt"),"identity",body.get("identity"),
                 "outcome",body.get("outcome"),"hold",body.get("hold"),"gate",body.get("gate"),
                 "investigation",body.get("investigation"),"modelNotesVerified",false,
                 "investigationSection",body.get("investigationSection"),"sectionVerification",body.get("sectionVerification"),
                 "typology",body.get("typology"),"judgeRan",body.get("judge")!=null,"investigationJudge",investigationJudge,
+                "agentDraftJudge",agentDraftJudge,
                 "priority",body.get("priority"),"allowedDecisions",allowedForNewReview(packet),"cost",body.get("cost"),
                 "link",link,"humanReviewRequired",true,"readyForSubmission",false);
+    }
+
+    private static Map<String,Object> draftVerdict(Map<?,?> draft) {
+        var status=draft.get("status") instanceof String value?value:draft.get("decisionStatus");
+        if(!(status instanceof String verdict) || !Set.of("passed","held","rejected").contains(verdict))return null;
+        Object score=draft.get("verificationScore");
+        if(!(score instanceof Number number) || number.doubleValue()<0 || number.doubleValue()>100)score=null;
+        return obj("status",verdict,"verificationScore",score);
     }
 
     /** Archive form: exact text + ID + link recorded at save time. */

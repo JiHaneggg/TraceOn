@@ -24,7 +24,7 @@ data/agent-packets/<packetSha256>.json      (compose: /app/agent-packets:ro)
 
 - 조건: `identity.graphSha256`, `identity.ruleResultSha256`, `identity.targetTxId`가 현재 스냅샷과 같은 묶음 중 `createdAt`이 가장 최신인 것. 후보 수도 함께 반환한다.
 - `identity.snapshotId`(에이전트의 `INV-…`)는 Spring `snapshotId`와 비교하지 않는다.
-- 응답: `packetSha256`, `createdAt`, 조사 절, 유형 가설, `judge.parts.investigation`, 우선순위 재료, `allowedDecisions`, 아래 3장의 검사 결과.
+- 응답: `packetSha256`, `createdAt`, 조사 절, 유형 가설, `investigationJudge`, `agentDraftJudge`, 우선순위 재료, `allowedDecisions`, 아래 3장의 검사 결과. `agentDraftJudge`는 묶음의 초안 판정 상태와 점수이며 값이 없으면 `null`이다.
 
 ## 3. 검사
 
@@ -50,7 +50,7 @@ data/agent-packets/<packetSha256>.json      (compose: /app/agent-packets:ro)
 
 ## 5. 화면 표시 원칙
 
-- "보고서 Judge"(Spring→RAG)와 "조사 Judge"는 별도 영역. 조사 영역에는 `judge.parts.investigation`만 표시한다(`parts.draft`는 보고서 Judge와 다를 수 있음). 판정하지 않은 건은 `judge=null` → "조사 Judge 미실행".
+- "보고서 Judge"(Spring→RAG)는 보고서 영역에 표시한다. 조사 영역은 묶음에 기록된 조사 Judge와 에이전트 초안 Judge를 각각 표시한다. 체크리스트 혼재·미완료와 Judge 근거 부족은 `hold.reasonCode`로 구분한다.
 - `unverifiedModelNotes`는 "검증하지 않은 모델 메모"로 표시한다.
 - `expandedTransactions`는 "조사에서 인용한 추가 조회 거래(원본 DB와 대조하지 않음)". 읽은 건수는 `toolCalls[].addedTransactions`.
 - 게이트 종료·입력 반려 건은 묶음이 없으므로 검토 목록에 올리지 않는다.
@@ -139,3 +139,15 @@ data/agent-packets/<packetSha256>.json      (compose: /app/agent-packets:ro)
 에이전트 확인 요청: 근거 부족·모델 실패로 보류된 묶음도 `allowedDecisions`에 승인을 넣는다. 백엔드는 Spring 초안 없이는 승인을 받지 않으므로 안전하지만, 의도인지(사람이 Spring 초안을 보고 최종 승인 가능) 확인이 필요하다.
 
 참고: PowerShell에서 `curl.exe ... > NUL`은 실패한다. 미리 호출은 `curl.exe -s -o NUL http://127.0.0.1:18087/api/health`로 한다.
+
+## 2026-12-12 초안 Judge 보류와 저장 복원 검증
+
+별도 Compose 프로젝트에서 첨부 묶음 `7cf4ad04`는 `02-legacy-demo`의 색인 `6e0e01fd…`로 확인했다. 검증 폴더를 준비할 때 같은 그래프의 최신 묶음 `e8c0d8be`를 제외해 `7cf4ad04`가 선택되도록 했다. `01-default-demo`는 색인 `5692f092…`와 기존 두 묶음으로 확인했다. 저장된 조사 판정을 사용했으며 새 모델 호출은 0회였다.
+
+| 묶음 | 화면의 판정과 허용 결정 | API 및 인용 확인 |
+|---|---|---|
+| `7cf4ad04` 순환 | 조사 통과 100점, 에이전트 초안 보류 50점. 수정 요청·반려 | Spring 검증 초안이 있어도 승인 409 `decision_not_allowed`. 인용 원문 14건 일치 |
+| `42ef5408` 순환 | 조사·에이전트 초안 통과. 검증된 초안이 있으면 승인 가능 | 초안 승인 저장, 인용 원문 15건 일치 |
+| `305fa40d` 반복 입금 | 체크리스트 혼재, 조사 Judge 미실행. 수정 요청·반려 | 승인 차단, 수정 요청·반려 저장 |
+
+Spring 재시작 후 저장 기록 7건의 묶음·사람 결정·무결성과, 초안을 포함한 순환 저장본의 인용을 다시 확인했다. 브라우저에서 세 묶음의 상태 문구와 선택지, 저장본의 판정을 확인했다. 백엔드 59개·프론트 77개 테스트가 통과했다.

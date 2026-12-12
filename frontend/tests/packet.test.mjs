@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assertArchive} from '../static/history-format.mjs';
-import {allowedForSave,assertPacketResponse,assertPacketView,decisionLabel,decisionOptions,expandedTransactions,investigationJudgeText,judgeFailed,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from '../static/packet-format.mjs';
+import {agentDraftJudgeText,allowedForSave,assertPacketResponse,assertPacketView,decisionLabel,decisionOptions,expandedTransactions,investigationJudgeText,judgeFailed,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from '../static/packet-format.mjs';
 
 const SHA='a'.repeat(64);
 // 백엔드 AgentPackets.view() 형식(docs/agent-packet-integration.md)을 따른 최소 묶음
@@ -22,7 +22,7 @@ test('packet view contract: accepts the backend shape, refuses broken or unsafe 
   assert.equal(assertPacketView(view()).packetSha256,SHA);
   for(const bad of [null,{},view({packetSha256:'zz'}),view({allowedDecisions:[]}),view({allowedDecisions:['approved','approved']}),view({allowedDecisions:['delete']}),
     view({readyForSubmission:true}),view({humanReviewRequired:false}),view({modelNotesVerified:true}),view({link:null}),view({link:{snapshotMatched:false}}),
-    view({investigationJudge:{status:'unknown'}}),view({investigationSection:{lines:'x'}})])
+    view({investigationJudge:{status:'unknown'}}),view({agentDraftJudge:{status:'unknown'}}),view({investigationSection:{lines:'x'}})])
     assert.throws(()=>assertPacketView(bad),/조사 묶음 형식/);
   assert.equal(assertPacketView(view({link:{snapshotMatched:true,error:'packet_corpus_mismatch',message:'x'}})).link.error,'packet_corpus_mismatch');
 });
@@ -84,6 +84,20 @@ test('a failed investigation Judge is not shown as "not run"',()=>{
   const other=view({investigationJudge:null,judgeRan:false,hold:{category:'model_failure',label:'모델 실패',node:'evidence_check'}});
   assert.equal(investigationJudgeText(other).title,'조사 Judge 미실행');
   assert.equal(judgeFailed(view()),false);
+});
+
+test('draft Judge can be held after the investigation passes and old packets may omit the draft result',()=>{
+  const held=view({agentDraftJudge:{status:'held',verificationScore:50},
+    hold:{label:'근거 부족',reasonCode:'judge_insufficient_evidence'}});
+  assert.equal(investigationJudgeText(held).score,100);
+  assert.deepEqual(agentDraftJudgeText(assertPacketView(held)),{title:'에이전트 초안 Judge · 근거 부족으로 보류',score:50});
+  assert.equal(outcomeText(held),'보류 · Judge 근거 부족 · 사람 검토 대기');
+  assert.equal(agentDraftJudgeText(view()),null);
+});
+
+test('checklist holds use the reason code even when the packet says insufficient evidence',()=>{
+  assert.equal(outcomeText(view({hold:{label:'근거 부족',reasonCode:'checklist_mixed'}})),'보류 · 체크리스트 혼재 · 사람 검토 대기');
+  assert.equal(outcomeText(view({hold:{label:'근거 부족',reasonCode:'checklist_incomplete'}})),'보류 · 체크리스트 미완료 · 사람 검토 대기');
 });
 
 test('section lines are grouped by heading in order, unknown groups are kept, empty is fine',()=>{

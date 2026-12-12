@@ -10,6 +10,16 @@ export const INVESTIGATION_JUDGE_LABELS = {
   passed: '조사 근거 확인 통과', held: '근거 부족으로 보류', rejected: '원본과 모순되어 반려',
 };
 export const OUTCOME_LABELS = {completed: '조사 완료', held: '보류', rejected: '반려'};
+const HOLD_REASON_LABELS = {
+  checklist_mixed: '체크리스트 혼재',
+  checklist_incomplete: '체크리스트 미완료',
+  judge_insufficient_evidence: 'Judge 근거 부족',
+};
+const DRAFT_JUDGE_LABELS = {
+  passed: '통과',
+  held: '근거 부족으로 보류',
+  rejected: '반려',
+};
 export const LINK_ERROR_TEXT = {
   packet_corpus_mismatch: '조사 묶음과 초안이 서로 다른 문서 버전을 사용했습니다.',
   packet_snapshot_mismatch: '조사 묶음이 지금 보는 그래프·룰 결과와 다른 조회에서 만들어졌습니다.',
@@ -33,6 +43,8 @@ export function assertPacketView(view) {
   if (!link || typeof link !== 'object' || (link.error === undefined && link.snapshotMatched !== true)) fail();
   const judge = view.investigationJudge;
   if (judge != null && !Object.hasOwn(INVESTIGATION_JUDGE_LABELS, judge.status)) fail();
+  const draftJudge = view.agentDraftJudge;
+  if (draftJudge != null && !Object.hasOwn(DRAFT_JUDGE_LABELS, draftJudge.status)) fail();
   const section = view.investigationSection;
   if (section != null && (!Array.isArray(section.lines)
       || !section.lines.every(line => typeof line?.section === 'string' && typeof line.text === 'string'
@@ -91,7 +103,8 @@ export function packetNotices(view, {hasReview = false, candidates = 1} = {}) {
 
 export function outcomeText(view) {
   const parts = [OUTCOME_LABELS[view.outcome?.status] || '조사 결과'];
-  const reason = view.hold?.label;
+  const reasonCode = view.hold?.reasonCode;
+  const reason = Object.hasOwn(HOLD_REASON_LABELS, reasonCode) ? HOLD_REASON_LABELS[reasonCode] : view.hold?.label;
   if (reason && reason !== '사람 검토 대기') parts.push(reason);
   parts.push('사람 검토 대기');
   return parts.join(' · ');
@@ -113,6 +126,15 @@ export function investigationJudgeText(view) {
     title: `조사 Judge · ${INVESTIGATION_JUDGE_LABELS[judge.status]}`,
     score: Number.isFinite(judge.verificationScore) ? judge.verificationScore : null,
     note: '보고서 Judge와 따로 판정한 결과이며 두 결과가 다를 수 있습니다.',
+  };
+}
+
+export function agentDraftJudgeText(view) {
+  const judge = view.agentDraftJudge;
+  if (!judge) return null;
+  return {
+    title: `에이전트 초안 Judge · ${DRAFT_JUDGE_LABELS[judge.status]}`,
+    score: Number.isFinite(judge.verificationScore) ? judge.verificationScore : null,
   };
 }
 

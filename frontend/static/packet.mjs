@@ -4,7 +4,7 @@ import {RequestEpoch} from './review-format.mjs';
 import {isFixture} from './runtime.mjs';
 import {savedTime} from './history-format.mjs';
 import {amountText,timeText} from './format.mjs';
-import {assertPacketResponse,assertPacketView,endpointMissing,expandedTransactions,investigationJudgeText,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from './packet-format.mjs';
+import {agentDraftJudgeText,assertPacketResponse,assertPacketView,endpointMissing,expandedTransactions,investigationJudgeText,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from './packet-format.mjs';
 
 const $=id=>document.getElementById(id);
 function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=String(text);return node;}
@@ -71,6 +71,14 @@ export class PacketPanel{
     box.append(el('p','review-source-notice',judge.note));
     const check=sectionCheck(view);if(check)box.append(el('span','review-state '+check.tone,check.label));
     body.append(box);
+    const draft=agentDraftJudgeText(view);
+    if(draft){
+      const draftBox=el('section','review-missing packet-judge');
+      draftBox.append(el('h4','',draft.title));
+      if(draft.score!=null)draftBox.append(el('p','',`초안 검증 점수 ${draft.score}점`));
+      draftBox.append(el('p','review-source-notice','에이전트가 조사 당시 초안을 평가한 결과입니다.'));
+      body.append(draftBox);
+    }
   }
   renderSections(view,body){
     for(const group of packetSections(view)){
