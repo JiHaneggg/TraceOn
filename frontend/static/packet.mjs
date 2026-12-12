@@ -69,6 +69,7 @@ export class PacketPanel{
     box.append(el('h4','',judge.title));
     if(judge.score!=null)box.append(el('p','',`조사 항목 검증 점수 ${judge.score}점`));
     box.append(el('p','review-source-notice',judge.note));
+    if(judge.draftNote)box.append(el('p','review-warning',judge.draftNote));
     const check=sectionCheck(view);if(check)box.append(el('span','review-state '+check.tone,check.label));
     body.append(box);
   }

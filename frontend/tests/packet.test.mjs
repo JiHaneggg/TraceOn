@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assertArchive} from '../static/history-format.mjs';
-import {allowedForSave,assertPacketResponse,assertPacketView,decisionLabel,decisionOptions,expandedTransactions,investigationJudgeText,judgeFailed,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from '../static/packet-format.mjs';
+import {allowedForSave,assertPacketResponse,assertPacketView,decisionLabel,decisionOptions,expandedTransactions,investigationJudgeText,judgeFailed,draftJudgeHeld,holdReasonLabel,modelNotes,outcomeText,packetNotices,packetSections,packetUsable,sectionCheck} from '../static/packet-format.mjs';
 
 const SHA='a'.repeat(64);
 // 백엔드 AgentPackets.view() 형식(docs/agent-packet-integration.md)을 따른 최소 묶음
@@ -139,4 +139,27 @@ test('a backend without the packet API (Spring default 404/405) is "not offered"
   assert.equal(endpointMissing({status:503,code:'packet_storage_unavailable'}),false);
   assert.equal(endpointMissing({status:0,code:'network'}),false);
   assert.equal(endpointMissing(null),false);
+});
+
+test('hold status line names the real reason instead of a generic "근거 부족"',()=>{
+  const hold=extra=>view({hold:{category:'evidence_insufficient',label:'근거 부족',...extra},investigationJudge:null,judgeRan:false});
+  assert.equal(outcomeText(hold({node:'evidence_check',reasonCode:'checklist_mixed'})),'보류 · 의심·정상 항목 혼재 · 사람 검토 대기');
+  assert.equal(outcomeText(hold({node:'evidence_check',reasonCode:'checklist_incomplete'})),'보류 · 확인하지 못한 항목 있음 · 사람 검토 대기');
+  assert.equal(outcomeText(hold({node:'x',reasonCode:'something_new'})),'보류 · 근거 부족 · 사람 검토 대기','unknown codes keep the packet label');
+  assert.equal(holdReasonLabel(view({hold:null})),null);
+});
+
+test('only the draft Judge held: the investigation Judge passed but approval is blocked, and the screen says so',()=>{
+  const draftHeld=view({hold:{category:'evidence_insufficient',label:'근거 부족',node:'report_judge',reasonCode:'judge_insufficient_evidence'}});
+  assert.equal(draftJudgeHeld(draftHeld),true);
+  assert.equal(outcomeText(draftHeld),'보류 · 초안 Judge 근거 부족 · 사람 검토 대기');
+  const text=investigationJudgeText(draftHeld);
+  assert.equal(text.title,'조사 Judge · 조사 근거 확인 통과');
+  assert.equal(text.score,100);
+  assert.match(text.draftNote,/초안\(보고서\) Judge는 근거 부족으로 보류/);
+  const investigationHeld=view({investigationJudge:{status:'held',verificationScore:50},hold:{category:'evidence_insufficient',label:'근거 부족',node:'report_judge',reasonCode:'judge_insufficient_evidence'}});
+  assert.equal(draftJudgeHeld(investigationHeld),false);
+  assert.equal(outcomeText(investigationHeld),'보류 · 조사 Judge 근거 부족 · 사람 검토 대기');
+  assert.equal(investigationJudgeText(investigationHeld).draftNote,undefined);
+  assert.equal(investigationJudgeText(view()).draftNote,undefined,'a passing investigation without a hold has no draft note');
 });

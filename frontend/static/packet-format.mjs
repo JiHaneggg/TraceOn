@@ -89,9 +89,30 @@ export function packetNotices(view, {hasReview = false, candidates = 1} = {}) {
   return notices;
 }
 
+// 보류 이유 코드별 문구. 묶음 파일의 hold.label은 대부분 '근거 부족'이라 실제 이유가 안 읽혀서 코드로 나눈다.
+export const HOLD_REASON_LABELS = {
+  checklist_mixed: '의심·정상 항목 혼재',
+  checklist_incomplete: '확인하지 못한 항목 있음',
+};
+
+// 조사 Judge는 통과했는데 초안(보고서) Judge가 보류한 경우.
+export function draftJudgeHeld(view) {
+  return view.investigationJudge?.status === 'passed'
+    && view.hold?.node === 'report_judge'
+    && view.hold?.reasonCode === 'judge_insufficient_evidence';
+}
+
+export function holdReasonLabel(view) {
+  const hold = view.hold;
+  if (!hold) return null;
+  if (draftJudgeHeld(view)) return '초안 Judge 근거 부족';
+  if (hold.node === 'report_judge' && hold.reasonCode === 'judge_insufficient_evidence' && view.investigationJudge?.status === 'held') return '조사 Judge 근거 부족';
+  return HOLD_REASON_LABELS[hold.reasonCode] || hold.label;
+}
+
 export function outcomeText(view) {
   const parts = [OUTCOME_LABELS[view.outcome?.status] || '조사 결과'];
-  const reason = view.hold?.label;
+  const reason = holdReasonLabel(view);
   if (reason && reason !== '사람 검토 대기') parts.push(reason);
   parts.push('사람 검토 대기');
   return parts.join(' · ');
@@ -109,11 +130,13 @@ export function investigationJudgeText(view) {
     return {title: '조사 Judge 실패', score: null, failed: true, note: 'Judge를 실행했지만 모델 오류로 판정이 나오지 않았습니다. 근거가 부족하다는 뜻이 아니므로 사람이 직접 확인해야 합니다.'};
   }
   if (!judge) return {title: '조사 Judge 미실행', score: null, note: view.judgeRan ? '이 묶음에는 조사 항목 판정이 없습니다.' : '이 조사에서는 Judge를 실행하지 않았습니다.'};
-  return {
+  const result = {
     title: `조사 Judge · ${INVESTIGATION_JUDGE_LABELS[judge.status]}`,
     score: Number.isFinite(judge.verificationScore) ? judge.verificationScore : null,
     note: '보고서 Judge와 따로 판정한 결과이며 두 결과가 다를 수 있습니다.',
   };
+  if (draftJudgeHeld(view)) result.draftNote = '초안(보고서) Judge는 근거 부족으로 보류했습니다. 조사가 통과해도 초안 Judge 보류 때문에 승인은 막혀 있고 수정 요청·반려만 선택할 수 있습니다.';
+  return result;
 }
 
 // 조사 절의 줄을 제목별로 묶는다. 알 수 없는 구분은 '기타'로 보여 준다.
